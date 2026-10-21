@@ -13,6 +13,66 @@ def get_connection():
     conn.row_factory = sqlite3.Row
     return conn
 
+# ══════════════════════════════════════════════════════════════════════
+# PENYALURAN PROGRAM (dashboard terpisah: /penyaluran)
+# Sumber: DATA_DASHBOARD_DP.xlsx — Jan-Agt 2026
+# Dana April & Agustus belum tersedia di sumber -> disimpan NULL
+# ══════════════════════════════════════════════════════════════════════
+PENYALURAN = {
+    #  program:      (penerima Jan..Agt,                                   dana Jan..Agt (None = belum ada data))
+    'Dakwah':      ([23866, 48017, 96714, 21683, 9506, 10163, 11612, 28470],
+                    [1017245380, 1452435811, 1551948650, None, 1204324641, 1532537562, 960065425, None]),
+    'Ekonomi':     ([2094, 3150, 5100, 3085, 2777, 2986, 2048, 596],
+                    [103920224, 150291067, 232208200, None, 122999577, 161348572, 181457272, None]),
+    'Kemanusiaan': ([1396, 10869, 1437, 4329, 359057, 3763, 1381, 5699],
+                    [413443583, 1836059433, 3482270824, None, 5408592607, 8164522204, 1586857584, None]),
+    'Kesehatan':   ([284, 916, 788, 1963, 973, 990, 1386, 1530],
+                    [23976020, 86321100, 42262730, None, 43954800, 147672000, 161841000, None]),
+    'Pendidikan':  ([5777, 11516, 5036, 4949, 5591, 7179, 7165, 4440],
+                    [753298283, 1425924699, 585409477, None, 781927020, 684649581, 892664407, None]),
+    'Lingkungan':  ([12695, 1331, 4363, 1297, 1295, 1260, 1317, 4872],
+                    [1500000, 0, 0, None, 1500000, 0, 227500, None]),
+}
+
+CAPAIAN_MUSTAHIK = [
+    ('Mustahik Terentaskan dari Garis Kemiskinan', 2500, 2259),
+    ('Mustahik Menjadi Munfiq',                    2000, 1191),
+    ('Mustahik Menjadi Muzakki',                     24,    3),
+]
+
+
+def init_penyaluran(conn):
+    """Buat & isi tabel penyaluran. Aman dipanggil berulang (cek per tabel)."""
+    c = conn.cursor()
+    c.execute('''CREATE TABLE IF NOT EXISTS penyaluran_program (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tahun INTEGER NOT NULL,
+        bulan INTEGER NOT NULL,
+        program TEXT NOT NULL,
+        penerima INTEGER DEFAULT 0,
+        dana REAL
+    )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS capaian_mustahik (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tahun INTEGER NOT NULL,
+        indikator TEXT NOT NULL,
+        target INTEGER DEFAULT 0,
+        capaian INTEGER DEFAULT 0
+    )''')
+
+    if c.execute('SELECT COUNT(*) FROM penyaluran_program').fetchone()[0] == 0:
+        for program, (penerima, dana) in PENYALURAN.items():
+            for i in range(8):
+                c.execute(
+                    'INSERT INTO penyaluran_program (tahun, bulan, program, penerima, dana) VALUES (?,?,?,?,?)',
+                    (2026, i + 1, program, penerima[i], dana[i]))
+
+    if c.execute('SELECT COUNT(*) FROM capaian_mustahik').fetchone()[0] == 0:
+        c.executemany(
+            'INSERT INTO capaian_mustahik (tahun, indikator, target, capaian) VALUES (2026,?,?,?)',
+            CAPAIAN_MUSTAHIK)
+    conn.commit()
+
 
 def init_db():
     conn = get_connection()
@@ -114,6 +174,9 @@ def init_db():
     )''')
 
     conn.commit()
+
+    # Tabel penyaluran dibuat terpisah supaya dod.db lama tetap ikut ter-update
+    init_penyaluran(conn)
 
     # ══════════════════════════════════════════════════════════════════
     # SEED REAL DATA

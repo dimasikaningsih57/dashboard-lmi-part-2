@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Penyaluran Program — LMI</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+<!-- ═══ SIDEBAR ══════════════════════════════════════════════ -->
+<aside class="sidebar">
+    <div class="sidebar-logo">
+        <img src="{{ url_for('static', filename='img/lmi-logo.png') }}" alt="LMI" onerror="this.style.display='none'">
+        <div class="logo-text">
+            Dashboard DOD
+            <span>Lembaga Manajemen Infaq</span>
+        </div>
+    </div>
+    <nav class="sidebar-nav">
+        <div class="nav-section">Dashboard</div>
+        <a class="nav-item" href="{{ url_for('index') }}">
+            <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span> Keuangan &amp; Kinerja
+        </a>
+        <a class="nav-item active" href="{{ url_for('penyaluran') }}">
+            <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></span> Penyaluran Program
+        </a>
+    </nav>
+    <div class="sidebar-footer">
+        © 2026 LMI — Departemen DOD
+    </div>
+</aside>
+
+<!-- ═══ HEADER ═══════════════════════════════════════════════ -->
+<header class="header">
+    <h1>Penyaluran Program</h1>
+    <div class="header-right">
+        <span class="header-badge">Periode: Jan — Agt 2026</span>
+        <a class="btn-link" href="{{ url_for('index') }}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+            Dashboard Keuangan
+        </a>
+    </div>
+</header>
+
+<!-- ═══ MAIN ═════════════════════════════════════════════════ -->
+<main class="main">
+
+    <div class="section-title">Ringkasan Penyaluran 2026</div>
+    <div class="kpi-grid" id="kpi-ringkasan"></div>
+    <p class="note" id="note-dana"></p>
+
+    <div class="section-title">Penerima Manfaat per Pilar Program</div>
+    <div class="chart-row">
+        <div class="chart-card">
+            <h3>Penerima Manfaat per Bulan</h3>
+            <p class="chart-hint">Klik nama program di legenda untuk menyembunyikan / menampilkan. Lonjakan Kemanusiaan (Mei) membuat program lain tampak kecil — sembunyikan untuk melihat detailnya.</p>
+            <canvas id="chart-penerima-bulan"></canvas>
+        </div>
+        <div class="chart-card">
+            <h3>Total Penerima Manfaat per Program</h3>
+            <canvas id="chart-penerima-total"></canvas>
+        </div>
+    </div>
+
+    <div class="section-title">Dana Tersalurkan per Program</div>
+    <div class="chart-row">
+        <div class="chart-card">
+            <h3>Persentase Penyaluran Dana per Program</h3>
+            <canvas id="chart-dana-share"></canvas>
+        </div>
+        <div class="chart-card">
+            <h3>Dana Tersalurkan per Bulan</h3>
+            <p class="chart-hint">Data dana April dan Agustus belum tersedia.</p>
+            <canvas id="chart-dana-bulan"></canvas>
+        </div>
+    </div>
+
+    <div class="chart-card mt-4">
+        <h3>Tabel Ringkasan per Program</h3>
+        <table class="data-table" id="tbl-program">
+            <thead>
+                <tr><th>Program</th><th>Penerima Manfaat</th><th>Dana Tersalurkan</th><th>% Dana</th><th>Porsi Dana</th></tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+
+    <div class="section-title">Capaian Pemberdayaan Mustahik</div>
+    <div class="kpi-grid" id="kpi-mustahik"></div>
+
+</main>
+
+<script src="{{ url_for('static', filename='js/chart.umd.js') }}"></script>
+<script src="{{ url_for('static', filename='js/penyaluran.js') }}"></script>
+</body>
+</html>

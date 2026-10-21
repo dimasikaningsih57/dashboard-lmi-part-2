@@ -22,6 +22,11 @@ def index():
     return render_template('dashboard.html', active='keuangan')
 
 
+@app.route('/penyaluran')
+def penyaluran():
+    return render_template('penyaluran.html', active='penyaluran')
+
+
 # ── API ENDPOINTS ─────────────────────────────────────────────────────
 
 @app.route('/api/rasio-operasional')
@@ -109,6 +114,26 @@ def api_sop_library():
 def api_er_sosmed():
     db = get_db()
     rows = db.execute('SELECT * FROM er_sosmed WHERE tahun=2026 ORDER BY bulan').fetchall()
+    db.close()
+    return jsonify([dict(r) for r in rows])
+
+
+# ── API: PENYALURAN PROGRAM ───────────────────────────────────────────
+
+@app.route('/api/penyaluran-program')
+def api_penyaluran_program():
+    db = get_db()
+    rows = db.execute(
+        'SELECT * FROM penyaluran_program WHERE tahun=2026 ORDER BY program, bulan'
+    ).fetchall()
+    db.close()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.route('/api/capaian-mustahik')
+def api_capaian_mustahik():
+    db = get_db()
+    rows = db.execute('SELECT * FROM capaian_mustahik WHERE tahun=2026 ORDER BY id').fetchall()
     db.close()
     return jsonify([dict(r) for r in rows])
 
