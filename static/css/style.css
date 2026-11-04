@@ -348,9 +348,37 @@ body {
     .chart-row { grid-template-columns: 1fr; }
     .chart-row.tri { grid-template-columns: 1fr; }
 }
+.header-left { display: flex; align-items: center; gap: 12px; }
+
+.menu-btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: 1px solid var(--lmi-border);
+    border-radius: 8px;
+    padding: 6px;
+    color: var(--lmi-navy);
+    cursor: pointer;
+}
+.menu-btn:hover { background: var(--lmi-blue-pale); }
+
+.sidebar { transition: transform 0.25s ease; }
+
+.sidebar-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(27, 42, 74, 0.45);
+    z-index: 95;
+}
+
 @media (max-width: 768px) {
     :root { --sidebar-w: 0px; }
-    .sidebar { transform: translateX(-100%); }
+    .sidebar { width: 260px; transform: translateX(-100%); }
+    .menu-btn { display: inline-flex; }
+    body.sidebar-open .sidebar { transform: translateX(0); }
+    body.sidebar-open .sidebar-overlay { display: block; }
     .kpi-grid { grid-template-columns: 1fr 1fr; }
 }
 
@@ -369,9 +397,40 @@ body {
     transition: background 0.15s;
 }
 .btn-link:hover { background: var(--lmi-navy); }
+.empty-state {
+    padding: 40px 16px;
+    text-align: center;
+    color: var(--lmi-text-muted);
+    font-size: 13px;
+}
+.kpi-grid .empty-state {
+    grid-column: 1 / -1;
+    background: var(--lmi-card);
+    border-radius: 12px;
+}
 
 .note { font-size: 12px; color: var(--lmi-text-muted); margin: -12px 0 24px; }
 .chart-hint { font-size: 12px; color: var(--lmi-text-muted); margin: -8px 0 12px; }
 .kpi-of { font-size: 14px; font-weight: 500; color: var(--lmi-text-muted); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
 .data-table tr.total-row td { font-weight: 700; background: var(--lmi-blue-pale); }
+/* ── LAYOUT TAB KEUANGAN ─────────────────────────────────────── */
+.chart-row.split-2-3 { grid-template-columns: 2fr 3fr; }
+.chart-row.split-2-3 > .chart-card { min-width: 0; }
+.chart-box { position: relative; height: 360px; }
+.chart-box.tall { height: 560px; }
+.chart-card .chart-box canvas { max-height: none; }
+
+@media (max-width: 1024px) {
+    .chart-row.split-2-3 { grid-template-columns: 1fr; }
+}
+/* ── DOUGHNUT RKAT vs REALISASI ──────────────────────────────── */
+.donut-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.donut-item { min-width: 0; }
+.donut-title { text-align: center; font-size: 13px; font-weight: 600; color: var(--lmi-navy); margin-bottom: 4px; }
+.donut-pair .chart-box { height: 320px; }
+
+@media (max-width: 600px) {
+    .donut-pair { grid-template-columns: 1fr; }
+}
+.chart-box.acr { height: 440px; }

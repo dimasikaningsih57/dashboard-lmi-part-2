@@ -45,18 +45,25 @@
 </aside>
 
 <!-- ═══ HEADER ═══════════════════════════════════════════════ -->
+<div class="sidebar-overlay" onclick="toggleSidebar()"></div>
+
 <header class="header">
-    <h1 id="page-title">Keuangan</h1>
+    <div class="header-left">
+        <button class="menu-btn" onclick="toggleSidebar()" aria-label="Buka menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <h1 id="page-title">Keuangan</h1>
+    </div>
     <div class="header-right">
-        <span class="header-badge">Periode: Jan — Agt 2026</span>
-        <a class="btn-link" href="{{ url_for('penyaluran') }}">
-            Dashboard Penyaluran Program
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-        </a>
+        <span class="header-badge" id="periode-badge">Periode: Jan-Agt 2026</span>
         <select class="filter-select" id="filter-tahun" onchange="reloadAll()">
             <option value="2026" selected>2026</option>
             <option value="2025">2025</option>
         </select>
+        <a class="btn-link" href="{{ url_for('penyaluran') }}">
+            Dashboard Penyaluran Program
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </a>
     </div>
 </header>
 
@@ -66,29 +73,44 @@
     <!-- ──────────── SECTION: KEUANGAN ──────────── -->
     <div class="section active" id="sec-keuangan">
 
-        <div class="section-title">Rasio Operasional Year-over-Year</div>
+        <div class="section-title">Rasio Operasional Year on Year</div>
         <div class="kpi-grid" id="kpi-rasio"></div>
 
-        <div class="chart-row">
+        <div class="section-title">Realisasi Anggaran (RKAT)</div>
+        <div class="chart-row split-2-3">
+            <div class="chart-card">
+                <h3 id="title-komposisi">Komposisi RKAT vs Realisasi</h3>
+                <p class="chart-hint">Porsi tiap pos anggaran: rencana (RKAT) dibandingkan realisasi.</p>
+                <div class="donut-pair">
+                    <div class="donut-item">
+                        <div class="donut-title" id="donut-title-rkat">RKAT</div>
+                        <div class="chart-box"><canvas id="chart-komposisi-rkat"></canvas></div>
+                    </div>
+                    <div class="donut-item">
+                        <div class="donut-title" id="donut-title-real">Realisasi</div>
+                        <div class="chart-box"><canvas id="chart-komposisi-realisasi"></canvas></div>
+                    </div>
+                </div>
+            </div>
+            <div class="chart-card">
+                <h3 id="title-rkat">Overview RKAT</h3>
+                <p class="chart-hint">Angka dalam kurung = capaian (realisasi ÷ RKAT).</p>
+                <div class="chart-box"><canvas id="chart-rkat"></canvas></div>
+            </div>
+        </div>
+
+        <div class="section-title">Operasional &amp; Struktur Biaya</div>
+        <div class="chart-row split-2-3">
             <div class="chart-card">
                 <h3>Penghimpunan vs Operasional (YoY)</h3>
-                <canvas id="chart-rasio-yoy"></canvas>
+                <div class="chart-box tall"><canvas id="chart-rasio-yoy"></canvas></div>
             </div>
             <div class="chart-card">
-                <h3>Overview RKAT 2026</h3>
-                <canvas id="chart-rkat"></canvas>
+                <h3 id="title-biaya">Perbandingan Biaya Operasional</h3>
+                <div class="chart-box tall"><canvas id="chart-biaya-yoy"></canvas></div>
             </div>
         </div>
-
-        <div class="section-title">Struktur Biaya Operasional</div>
-        <div class="chart-row full">
-            <div class="chart-card">
-                <h3>Perbandingan Biaya 2025 vs 2026 (Jan–Agt)</h3>
-                <canvas id="chart-biaya-yoy"></canvas>
-            </div>
-        </div>
-    </div>
-
+    </div>    
     <!-- ──────────── SECTION: PERWAKILAN ──────────── -->
     <div class="section" id="sec-perwakilan">
 
@@ -102,6 +124,7 @@
         <div class="chart-row full">
             <div class="chart-card">
                 <h3>Rasio Operasional Perwakilan</h3>
+                <p class="chart-hint">Hijau = Efisien (rasio &le; 10,00%) · Merah = Tidak Efisien (rasio &gt; 10,00%). Diurutkan dari yang paling efisien.</p>
                 <canvas id="chart-perwakilan"></canvas>
             </div>
         </div>
@@ -122,24 +145,18 @@
 
         <div class="section-title">Rasio ACR (Allocation to Collection Ratio)</div>
 
-        <div class="kpi-grid" id="kpi-acr"></div>
-
         <div class="toggle-group">
-            <button class="toggle-btn active" onclick="loadACR('zakat', this)">ACR Zakat</button>
-            <button class="toggle-btn" onclick="loadACR('umum', this)">ACR Umum</button>
+            <button class="toggle-btn active" data-jenis="zakat" onclick="loadACR('zakat')">ACR Zakat</button>
+            <button class="toggle-btn" data-jenis="umum" onclick="loadACR('umum')">ACR Umum</button>
         </div>
+
+        <div class="kpi-grid" id="kpi-acr"></div>
+        <p class="note">Rasio ACR = penyaluran ÷ penghimpunan. Kriteria: ≥ 90% Sangat Efektif · 70–89% Efektif · 50–69% Cukup Efektif · 20–49% Kurang Efektif · &lt; 20% Tidak Efektif.</p>
 
         <div class="chart-row full">
             <div class="chart-card">
-                <h3>Penghimpunan vs Penyaluran (Bulanan)</h3>
-                <canvas id="chart-acr"></canvas>
-            </div>
-        </div>
-
-        <div class="chart-row full">
-            <div class="chart-card">
-                <h3>Rasio ACR per Bulan</h3>
-                <canvas id="chart-acr-ratio"></canvas>
+                <h3 id="title-acr">Rasio ACR</h3>
+                <div class="chart-box acr"><canvas id="chart-acr"></canvas></div>
             </div>
         </div>
     </div>
@@ -148,17 +165,10 @@
     <div class="section" id="sec-sdm">
 
         <div class="section-title">Sumber Daya Manusia</div>
-        <div class="chart-row">
-            <div class="chart-card">
-                <h3>Komposisi SDM per Bulan</h3>
-                <canvas id="chart-sdm"></canvas>
-            </div>
-            <div class="chart-card">
-                <h3>Kinerja Amil</h3>
-                <div class="kpi-grid" id="kpi-kinerja" style="margin-bottom:16px"></div>
-                <canvas id="chart-kpi-trend"></canvas>
-            </div>
-        </div>
+        <div class="kpi-grid" id="kpi-sdm"></div>
+
+        <div class="section-title">Kinerja Amil</div>
+        <div class="kpi-grid" id="kpi-kinerja"></div>
 
         <div class="section-title">Capaian KPI</div>
         <div class="chart-row full">
@@ -168,20 +178,9 @@
             </div>
         </div>
 
-        <div class="section-title">SOP Library & Engagement Rate</div>
-        <div class="kpi-grid" id="kpi-sop-er"></div>
-
-        <div class="chart-row">
-            <div class="chart-card">
-                <h3>Komposisi SOP Library</h3>
-                <canvas id="chart-sop"></canvas>
-            </div>
-            <div class="chart-card">
-                <h3>Engagement Rate Sosial Media</h3>
-                <canvas id="chart-er"></canvas>
-            </div>
-        </div>
-    </div>
+        <div class="section-title">Kinerja Sosmed</div>
+        <div class="kpi-grid" id="kpi-sosmed"></div>
+    </div>   
 
 </main>
 
