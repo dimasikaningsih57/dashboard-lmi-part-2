@@ -6,6 +6,7 @@ import os
 from database.db_config import get_connection
 
 app = Flask(__name__)
+from admin_routes import register_admin
 
 # ── HELPER ────────────────────────────────────────────────────────────
 
@@ -371,6 +372,7 @@ def api_proyeksi_pengentasan():
     )
     return jsonify(rows)
 
+register_admin(app)
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
