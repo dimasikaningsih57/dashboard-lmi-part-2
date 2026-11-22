@@ -53,82 +53,153 @@ def proyeksi():
     return redirect(url_for('penyaluran') + '#ringkasan')
 
 
-# ── API ENDPOINTS ─────────────────────────────────────────────────────
+# ── API ENDPOINTS (DoD) ───────────────────────────────────────────────
+# Semua endpoint DoD memakai filter yang sama lewat URL:  ?tahun=2026&dari=1&sampai=10
+#   tahun  : default tahun terbaru yang ada di keuangan_bulanan
+#   dari   : default 1 (Januari)
+#   sampai : default bulan terakhir pada tahun tersebut
+
+def filter_periode():
+    """Baca ?tahun=&dari=&sampai= dan kembalikan (tahun, dari, sampai) yang sudah divalidasi."""
+    tahun = request.args.get('tahun', type=int)
+    if tahun is None:
+        r = query_all('SELECT MAX(tahun) AS tahun FROM keuangan_bulanan')
+        tahun = r[0]['tahun'] or 2026
+    dari = request.args.get('dari', default=1, type=int)
+    sampai = request.args.get('sampai', type=int)
+    if sampai is None:
+        r = query_all('SELECT MAX(bulan) AS bulan FROM keuangan_bulanan WHERE tahun=%s', (tahun,))
+        sampai = r[0]['bulan'] or 12
+    dari = min(max(dari, 1), 12)
+    sampai = min(max(sampai, 1), 12)
+    if dari > sampai:
+        dari, sampai = sampai, dari
+    return tahun, dari, sampai
+
+
+def desimal(rows, *kolom):
+    """Kolom DECIMAL dibaca Python sebagai Decimal (jadi string di JSON), ubah ke float."""
+    for r in rows:
+        for k in kolom:
+            if r.get(k) is not None:
+                r[k] = float(r[k])
+    return rows
+
+
+@app.route('/api/periode')
+def api_periode():
+    """Tahun yang punya data beserta bulan terakhirnya (untuk isi dan default filter)."""
+    return jsonify(query_all(
+        'SELECT tahun, MAX(bulan) AS bulan_terakhir FROM keuangan_bulanan GROUP BY tahun ORDER BY tahun'
+    ))
+
 
 @app.route('/api/rasio-operasional')
 def api_rasio_operasional():
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    # Nama tabel disesuaikan ke keuangan_periode
-    cursor.execute('SELECT * FROM keuangan_periode ORDER BY tahun')
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
-    return jsonify(rows)
+    """Penghimpunan dan operasional per bulan + total untuk rentang yang dipilih."""
+    tahun, dari, sampai = filter_periode()
+    bulanan = desimal(query_all(
+        'SELECT bulan, penghimpunan, operasional, target_rasio, is_dummy FROM keuangan_bulanan '
+        'WHERE tahun=%s AND bulan BETWEEN %s AND %s ORDER BY bulan',
+        (tahun, dari, sampai)
+    ), 'target_rasio')
+    total = {
+        'penghimpunan': sum(r['penghimpunan'] for r in bulanan),
+        'operasional': sum(r['operasional'] for r in bulanan),
+        'target_rasio': bulanan[-1]['target_rasio'] if bulanan else None,
+    }
+    return jsonify({'tahun': tahun, 'dari': dari, 'sampai': sampai, 'bulanan': bulanan, 'total': total,
+                    'ada_dummy': any(r['is_dummy'] for r in bulanan)})
 
 
 @app.route('/api/struktur-biaya')
 def api_struktur_biaya():
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    cursor.execute('SELECT * FROM struktur_biaya ORDER BY tahun, kategori')
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    """Struktur biaya operasional: nominal per kategori, dijumlah untuk rentang bulan yang dipilih."""
+    tahun, dari, sampai = filter_periode()
+    rows = query_all(
+        'SELECT kategori, CAST(SUM(nominal) AS SIGNED) AS nominal FROM struktur_biaya '
+        'WHERE tahun=%s AND bulan BETWEEN %s AND %s '
+        'GROUP BY kategori ORDER BY SUM(nominal) DESC',
+        (tahun, dari, sampai)
+    )
     return jsonify(rows)
 
 
 @app.route('/api/overview-rkat')
 def api_overview_rkat():
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    cursor.execute('SELECT * FROM overview_rkat ORDER BY pos_anggaran')
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    """RKAT (jumlah rencana bulanan) vs realisasi per pos anggaran untuk rentang bulan yang dipilih."""
+    tahun, dari, sampai = filter_periode()
+    rows = query_all(
+        'SELECT pos_anggaran, CAST(SUM(rencana_bulanan) AS SIGNED) AS rkat, '
+        'CAST(SUM(realisasi) AS SIGNED) AS realisasi '
+        'FROM rkat_bulanan WHERE tahun=%s AND bulan BETWEEN %s AND %s '
+        "GROUP BY pos_anggaran ORDER BY FIELD(pos_anggaran, 'Operasional', 'Eduzis', 'Penyaluran')",
+        (tahun, dari, sampai)
+    )
     return jsonify(rows)
 
 
 @app.route('/api/rasio-perwakilan')
 def api_rasio_perwakilan():
+    """Rasio operasional per perwakilan = SUM(operasional) / SUM(penghimpunan) * 100 pada rentang bulan."""
     jenis = request.args.get('jenis', 'semua_dana')
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    cursor.execute(
-        'SELECT * FROM rasio_perwakilan WHERE jenis=%s ORDER BY rasio DESC',
-        (jenis,)
+    tahun, dari, sampai = filter_periode()
+    rows = query_all(
+        'SELECT perwakilan, CAST(SUM(penghimpunan) AS SIGNED) AS penghimpunan, '
+        'CAST(SUM(operasional) AS SIGNED) AS operasional, '
+        'ROUND(SUM(operasional) / NULLIF(SUM(penghimpunan), 0) * 100, 2) AS rasio '
+        'FROM rasio_perwakilan '
+        'WHERE jenis=%s AND tahun=%s AND bulan BETWEEN %s AND %s '
+        'GROUP BY perwakilan ORDER BY rasio DESC',
+        (jenis, tahun, dari, sampai)
     )
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    for r in rows:
+        r['rasio'] = float(r['rasio']) if r['rasio'] is not None else 0.0
+    return jsonify(rows)
+
+
+@app.route('/api/dana-amil')
+def api_dana_amil():
+    """Summary dana amil per perwakilan (format slide Canva dari mentor).
+    saldo_ops  = php_hak_amil - penyaluran_hak_amil
+    pemenuhan  = php_hak_amil / penyaluran_hak_amil * 100   (rumus sesuai contoh query mentor)
+    """
+    tahun, dari, sampai = filter_periode()
+    rows = query_all(
+        'SELECT perwakilan, CAST(SUM(php_hak_amil) AS SIGNED) AS php_hak_amil, '
+        'CAST(SUM(penyaluran_hak_amil) AS SIGNED) AS penyaluran_hak_amil '
+        'FROM dana_amil_perwakilan '
+        'WHERE tahun=%s AND bulan BETWEEN %s AND %s '
+        'GROUP BY perwakilan ORDER BY SUM(php_hak_amil) DESC',
+        (tahun, dari, sampai)
+    )
+    for r in rows:
+        r['saldo_ops'] = r['php_hak_amil'] - r['penyaluran_hak_amil']
+        r['pemenuhan'] = (round(r['php_hak_amil'] / r['penyaluran_hak_amil'] * 100, 2)
+                          if r['penyaluran_hak_amil'] else None)
     return jsonify(rows)
 
 
 @app.route('/api/rasio-acr')
 def api_rasio_acr():
-    jenis = request.args.get('jenis', 'zakat')
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    # Nama tabel disesuaikan ke acr_bulanan
-    cursor.execute(
-        'SELECT * FROM acr_bulanan WHERE jenis=%s AND tahun=2026 ORDER BY bulan',
-        (jenis,)
+    jenis = request.args.get('jenis', 'zakat')      # zakat | umum
+    tahun, dari, sampai = filter_periode()
+    rows = query_all(
+        'SELECT tahun, bulan, jenis, penghimpunan, penyaluran FROM acr_bulanan '
+        'WHERE jenis=%s AND tahun=%s AND bulan BETWEEN %s AND %s ORDER BY bulan',
+        (jenis, tahun, dari, sampai)
     )
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
     return jsonify(rows)
 
 
 @app.route('/api/sdm')
 def api_sdm():
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    # Nama tabel disesuaikan ke sdm_bulanan
-    cursor.execute('SELECT * FROM sdm_bulanan WHERE tahun=2026 ORDER BY bulan')
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    tahun, dari, sampai = filter_periode()
+    rows = query_all(
+        'SELECT tahun, bulan, amil, sobat_zakat, magang FROM sdm_bulanan '
+        'WHERE tahun=%s AND bulan BETWEEN %s AND %s ORDER BY bulan',
+        (tahun, dari, sampai)
+    )
     return jsonify(rows)
 
 
@@ -141,12 +212,12 @@ def api_kinerja_amil():
 
 @app.route('/api/capaian-kpi')
 def api_capaian_kpi():
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    cursor.execute('SELECT * FROM capaian_kpi WHERE tahun=2026 ORDER BY bulan')
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    tahun, dari, sampai = filter_periode()
+    rows = desimal(query_all(
+        'SELECT tahun, bulan, band_0, band_1_69, band_70_89, band_90_99, band_100, rata_rata_kpi '
+        'FROM capaian_kpi WHERE tahun=%s AND bulan BETWEEN %s AND %s ORDER BY bulan',
+        (tahun, dari, sampai)
+    ), 'rata_rata_kpi')
     return jsonify(rows)
 
 
@@ -164,13 +235,12 @@ def api_sop_library():
 
 @app.route('/api/er-sosmed')
 def api_er_sosmed():
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    # ORDER BY bulan dihapus karena tidak ada kolom bulan di DB
-    cursor.execute('SELECT * FROM er_sosmed WHERE tahun=2026')
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    tahun, dari, sampai = filter_periode()
+    rows = desimal(query_all(
+        'SELECT tahun, bulan, target_er, realisasi_er FROM er_sosmed '
+        'WHERE tahun=%s AND bulan BETWEEN %s AND %s ORDER BY bulan',
+        (tahun, dari, sampai)
+    ), 'target_er', 'realisasi_er')
     return jsonify(rows)
 
 

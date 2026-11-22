@@ -55,11 +55,20 @@
         <h1 id="page-title">Keuangan</h1>
     </div>
     <div class="header-right">
-        <span class="header-badge" id="periode-badge">Periode: Jan-Agt 2026</span>
-        <select class="filter-select" id="filter-tahun" onchange="reloadAll()">
-            <option value="2026" selected>2026</option>
-            <option value="2025">2025</option>
-        </select>
+        <div class="filter-group">
+            <label for="filter-tahun">Tahun</label>
+            <select class="filter-select" id="filter-tahun" onchange="onFilterChange()"></select>
+        </div>
+        <div class="filter-group">
+            <label for="filter-dari">Bulan</label>
+            <select class="filter-select" id="filter-dari" onchange="onFilterChange()"></select>
+            <span class="filter-sep">s.d.</span>
+            <select class="filter-select" id="filter-sampai" onchange="onFilterChange()"></select>
+        </div>
+        <div class="filter-group" id="grup-banding">
+            <label for="filter-banding">Bandingkan</label>
+            <select class="filter-select" id="filter-banding" onchange="onFilterChange()"></select>
+        </div>
         <a class="btn-link" href="{{ url_for('penyaluran') }}">
             Dashboard Penyaluran Program
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
@@ -73,25 +82,20 @@
     <!-- ──────────── SECTION: KEUANGAN ──────────── -->
     <div class="section active" id="sec-keuangan">
 
-        <div class="section-title">Rasio Operasional Year on Year</div>
-        <div class="kpi-grid" id="kpi-rasio"></div>
+        <div class="section-title">Ringkasan Keuangan</div>
+        <div class="kpi-grid kpi-4" id="kpi-rasio"></div>
+
+        <div class="section-title">Penghimpunan vs Operasional</div>
+        <div class="chart-row full">
+            <div class="chart-card">
+                <h3 id="title-rasio-bulanan">Penghimpunan vs Operasional per Bulan</h3>
+                <p class="chart-hint" id="hint-banding"></p>
+                <div class="chart-box"><canvas id="chart-rasio-bulanan"></canvas></div>
+            </div>
+        </div>
 
         <div class="section-title">Realisasi Anggaran (RKAT)</div>
-        <div class="chart-row split-2-3">
-            <div class="chart-card">
-                <h3 id="title-komposisi">Komposisi RKAT vs Realisasi</h3>
-                <p class="chart-hint">Porsi tiap pos anggaran: rencana (RKAT) dibandingkan realisasi.</p>
-                <div class="donut-pair">
-                    <div class="donut-item">
-                        <div class="donut-title" id="donut-title-rkat">RKAT</div>
-                        <div class="chart-box"><canvas id="chart-komposisi-rkat"></canvas></div>
-                    </div>
-                    <div class="donut-item">
-                        <div class="donut-title" id="donut-title-real">Realisasi</div>
-                        <div class="chart-box"><canvas id="chart-komposisi-realisasi"></canvas></div>
-                    </div>
-                </div>
-            </div>
+        <div class="chart-row full">
             <div class="chart-card">
                 <h3 id="title-rkat">Overview RKAT</h3>
                 <p class="chart-hint">Angka dalam kurung = capaian (realisasi ÷ RKAT).</p>
@@ -99,18 +103,14 @@
             </div>
         </div>
 
-        <div class="section-title">Operasional &amp; Struktur Biaya</div>
-        <div class="chart-row split-2-3">
+        <div class="section-title">Struktur Biaya Operasional</div>
+        <div class="chart-row full">
             <div class="chart-card">
-                <h3>Penghimpunan vs Operasional (YoY)</h3>
-                <div class="chart-box tall"><canvas id="chart-rasio-yoy"></canvas></div>
-            </div>
-            <div class="chart-card">
-                <h3 id="title-biaya">Perbandingan Biaya Operasional</h3>
-                <div class="chart-box tall"><canvas id="chart-biaya-yoy"></canvas></div>
+                <h3 id="title-biaya">Struktur Biaya Operasional</h3>
+                <div class="chart-box tall"><canvas id="chart-biaya"></canvas></div>
             </div>
         </div>
-    </div>    
+    </div>   
     <!-- ──────────── SECTION: PERWAKILAN ──────────── -->
     <div class="section" id="sec-perwakilan">
 
@@ -125,15 +125,24 @@
             <div class="chart-card">
                 <h3>Rasio Operasional Perwakilan</h3>
                 <p class="chart-hint">Hijau = Efisien (rasio &le; 10,00%) · Merah = Tidak Efisien (rasio &gt; 10,00%). Diurutkan dari yang paling efisien.</p>
-                <canvas id="chart-perwakilan"></canvas>
+                <div class="chart-box tall"><canvas id="chart-perwakilan"></canvas></div>
+            </div>
+        </div>
+
+        <div class="section-title">Summary Dana Amil Perwakilan</div>
+        <div class="chart-row full">
+            <div class="chart-card">
+                <h3>PHP Hak Amil vs Penyaluran Hak Amil</h3>
+                <div class="chart-box tall"><canvas id="chart-dana-amil"></canvas></div>
             </div>
         </div>
 
         <div class="chart-card mt-4">
-            <h3>Tabel Detail</h3>
-            <table class="data-table" id="tbl-perwakilan">
+            <h3>Tabel Summary Dana Amil</h3>
+            <p class="chart-hint">Saldo Ops = PHP Hak Amil − Penyaluran Hak Amil. % Pemenuhan = PHP Hak Amil ÷ Penyaluran Hak Amil.</p>
+            <table class="data-table" id="tbl-dana-amil">
                 <thead>
-                    <tr><th>#</th><th>Perwakilan</th><th>Rasio (%)</th><th>Status</th><th>Progress</th></tr>
+                    <tr><th>#</th><th>Perwakilan</th><th>PHP Hak Amil</th><th>Penyaluran Hak Amil</th><th>Saldo Ops</th><th>% Pemenuhan Hak Amil</th></tr>
                 </thead>
                 <tbody></tbody>
             </table>
@@ -173,14 +182,20 @@
         <div class="section-title">Capaian KPI</div>
         <div class="chart-row full">
             <div class="chart-card">
-                <h3>Distribusi Band KPI per Bulan</h3>
-                <canvas id="chart-kpi-band"></canvas>
+                <h3>Capaian KPI Amil per Bulan</h3>
+                <div class="chart-box"><canvas id="chart-kpi-rata"></canvas></div>
             </div>
         </div>
-
+ 
         <div class="section-title">Kinerja Sosmed</div>
         <div class="kpi-grid" id="kpi-sosmed"></div>
-    </div>   
+        <div class="chart-row full">
+            <div class="chart-card">
+                <h3>Realisasi Engagement Rate per Bulan</h3>
+                <div class="chart-box"><canvas id="chart-er"></canvas></div>
+            </div>
+        </div>
+    </div>
 
 </main>
 

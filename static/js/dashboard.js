@@ -18,7 +18,6 @@ const C = {
 };
 
 const MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agt','Sep','Okt','Nov','Des'];
-const MONTHS_AVAIL = MONTHS.slice(0, 8); // Jan-Agt available
 
 Chart.defaults.font.family = "'Inter', sans-serif";
 Chart.defaults.font.size = 12;
@@ -34,6 +33,8 @@ function destroyChart(id) {
     if (charts[id]) { charts[id].destroy(); delete charts[id]; }
 }
 
+const $ = id => document.getElementById(id);
+
 // Desimal gaya Indonesia (koma), selalu 2 angka di belakang koma
 function fmtDec(n, d = 2) {
     return Number(n).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -46,9 +47,27 @@ function fmt(n) {
 }
 function fmtRp(n) { return 'Rp ' + fmt(n); }
 function fmtPct(n) { return fmtDec(n) + '%'; }
-function fmtFull(n) { return 'Rp ' + n.toLocaleString('id-ID', {minimumFractionDigits: 0, maximumFractionDigits: 0}); }
-const state = { tahun: 2026 };
-// Plugin: tampilkan nilai di ujung tiap bar (dipasang per chart lewat plugins: [barValueLabels])
+function fmtFull(n) { return 'Rp ' + Number(n).toLocaleString('id-ID', {minimumFractionDigits: 0, maximumFractionDigits: 0}); }
+// Label sumbu rupiah: "20 M", "2,5 M", "500 Jt" (tanpa "Rp" dan tanpa ",00")
+function fmtAxis(n) {
+    const a = Math.abs(n);
+    if (a >= 1e9) return Number(n / 1e9).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' M';
+    if (a >= 1e6) return Number(n / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 0 }) + ' Jt';
+    return Number(n).toLocaleString('id-ID');
+}
+const sum = (arr, k) => arr.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+
+// ── STATE FILTER ──────────────────────────────────────────────────────
+const state = {
+    tahun: null,                 // tahun utama (default: tahun terbaru di database)
+    banding: null,               // tahun pembanding (null = tanpa perbandingan)
+    dari: 1,                     // bulan awal rentang
+    sampai: 12,                  // bulan akhir rentang (default: bulan terakhir di database)
+    periode: [],                 // dari /api/periode: [{tahun, bulan_terakhir}]
+    jenisPerwakilan: 'semua_dana',
+    jenisACR: 'zakat',
+};
+
 // Plugin: tampilkan nilai di ujung tiap bar (opsi per chart: plugins.barValueLabels.formatter / fontSize)
 const barValueLabels = {
     id: 'barValueLabels',
@@ -82,7 +101,7 @@ const barValueLabels = {
 };
 // Plugin: nilai di tiap titik line chart (opsi: plugins.lineValueLabels.formatter / fontSize)
 // Titik tertinggi di tiap bulan: label di atas. Yang lebih rendah: label di bawah titik kalau muat
-// di atas garis Rp 0, kalau tidak muat dipindah ke sisi kanan titik.
+// di atas garis 0, kalau tidak muat dipindah ke sisi kanan titik. Dataset dengan noLabel: true dilewati.
 const lineValueLabels = {
     id: 'lineValueLabels',
     afterDatasetsDraw(chart, args, opts) {
@@ -99,7 +118,7 @@ const lineValueLabels = {
         ctx.strokeStyle = '#FFFFFF';
         ctx.fillStyle = '#2D3748';
         chart.data.datasets.forEach((ds, i) => {
-            if (!chart.isDatasetVisible(i)) return;
+            if (!chart.isDatasetVisible(i) || ds.noLabel) return;
             chart.getDatasetMeta(i).data.forEach((pt, j) => {
                 const v = ds.data[j];
                 if (v === null || v === undefined) return;
@@ -128,35 +147,36 @@ const lineValueLabels = {
         ctx.restore();
     }
 };
-// Doughnut komposisi per pos anggaran (persen di legenda, nominal di tooltip)
-function buatDonutPos(canvasId, labels, values, warna) {
-    const total = values.reduce((s, v) => s + v, 0);
-    return new Chart(document.getElementById(canvasId), {
-        type: 'doughnut',
-        data: { labels, datasets: [{ data: values, backgroundColor: warna, borderWidth: 0 }] },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            cutout: '58%',
-            plugins: {
-                legend: {
-                    position: 'bottom',
-                    labels: {
-                        generateLabels: chart => chart.data.labels.map((l, i) => ({
-                            text: `${l}: ${fmtPct(values[i] / total * 100)}`,
-                            fillStyle: warna[i],
-                            strokeStyle: warna[i],
-                            pointStyle: 'circle',
-                            hidden: !chart.getDataVisibility(i),
-                            index: i,
-                        })),
-                    },
-                },
-                tooltip: { callbacks: { label: ctx => `${ctx.label}: ${fmtFull(ctx.parsed)} (${fmtPct(ctx.parsed / total * 100)})` } },
-            },
-        },
-    });
-}
+// Plugin: total di atas tumpukan batang (opsi: plugins.stackTotalLabels.formatter)
+const stackTotalLabels = {
+    id: 'stackTotalLabels',
+    afterDatasetsDraw(chart, args, opts) {
+        opts = opts || {};
+        const { ctx } = chart;
+        const format = opts.formatter || (v => fmt(v));
+        const bars = chart.data.datasets
+            .map((ds, i) => ({ ds, i }))
+            .filter(x => chart.isDatasetVisible(x.i));
+        if (!bars.length) return;
+        ctx.save();
+        ctx.font = "600 11px 'Inter', sans-serif";
+        ctx.fillStyle = '#2D3748';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        chart.data.labels.forEach((_, j) => {
+            let total = 0, top = null;
+            bars.forEach(({ ds, i }) => {
+                total += Number(ds.data[j]) || 0;
+                const bar = chart.getDatasetMeta(i).data[j];
+                if (bar && (top === null || bar.y < top)) top = bar.y;
+            });
+            const first = chart.getDatasetMeta(bars[0].i).data[j];
+            if (total > 0 && top !== null && first) ctx.fillText(format(total), first.x, top - 4);
+        });
+        ctx.restore();
+    }
+};
+
 function setEmpty(canvasId, isEmpty, msg) {
     const canvas = document.getElementById(canvasId);
     let el = canvas.parentElement.querySelector('.empty-state');
@@ -170,17 +190,76 @@ function setEmpty(canvasId, isEmpty, msg) {
     }
 }
 
-// Label periode diambil dari data, jadi ikut berubah kalau tim IT memperbarui periodenya
-async function updatePeriodeBadge() {
-    const rasio = await fetch('/api/rasio-operasional').then(r => r.json());
-    const d = rasio.find(r => r.tahun === state.tahun);
-    document.getElementById('periode-badge').textContent =
-        d ? `Periode: ${d.periode} ${state.tahun}` : `Periode: ${state.tahun}`;
+// ── DATA & FILTER ─────────────────────────────────────────────────────
+// Semua endpoint DoD menerima ?tahun=&dari=&sampai= (lihat app.py)
+async function getData(path, tahun = state.tahun, extra = '') {
+    const r = await fetch(`${path}?tahun=${tahun}&dari=${state.dari}&sampai=${state.sampai}${extra}`);
+    if (!r.ok) throw new Error(`${path} → ${r.status}`);
+    return r.json();
+}
+
+// Label rentang yang dipakai di judul/KPI: dipotong di bulan terakhir yang ada datanya.
+// Kalau seluruh rentang yang dipilih di luar data, tampilkan rentang pilihan (untuk pesan "belum tersedia").
+const labelRentang = () => {
+    const ada = Math.min(state.sampai, bulanTerakhir(state.tahun));
+    const akhir = state.dari > ada ? state.sampai : ada;
+    return state.dari === akhir
+        ? MONTHS[state.dari - 1]
+        : `${MONTHS[state.dari - 1]}–${MONTHS[akhir - 1]}`;
+};
+
+function bulanTerakhir(tahun) {
+    const p = state.periode.find(x => x.tahun === tahun);
+    return p ? p.bulan_terakhir : 12;
+}
+
+// Isi ulang dropdown filter sesuai state (12 bulan selalu tersedia, termasuk yang datanya belum ada)
+function isiFilter() {
+    const tahunList = state.periode.map(p => p.tahun);
+    const opt = (v, teks, sel) => `<option value="${v}"${sel ? ' selected' : ''}>${teks}</option>`;
+
+    $('filter-tahun').innerHTML = [...tahunList].reverse().map(t => opt(t, t, t === state.tahun)).join('');
+
+    const opsiBulan = pilih => MONTHS.map((m, i) => opt(i + 1, m, i + 1 === pilih)).join('');
+    $('filter-dari').innerHTML = opsiBulan(state.dari);
+    $('filter-sampai').innerHTML = opsiBulan(state.sampai);
+
+    const lain = tahunList.filter(t => t !== state.tahun).reverse();
+    $('filter-banding').innerHTML = opt('', 'Tanpa perbandingan', state.banding === null)
+        + lain.map(t => opt(t, t, t === state.banding)).join('');
+    $('filter-banding').disabled = lain.length === 0;
+}
+
+// Default: tahun terbaru, Januari s.d. bulan terakhir yang ada di database, tanpa perbandingan
+async function initFilter() {
+    state.periode = await fetch('/api/periode').then(r => r.json()).catch(() => []);
+    if (!state.periode.length) return;
+    state.tahun = Math.max(...state.periode.map(p => p.tahun));
+    state.dari = 1;
+    state.sampai = bulanTerakhir(state.tahun);
+    state.banding = null;
+    isiFilter();
+}
+
+function onFilterChange() {
+    const tahun = parseInt($('filter-tahun').value, 10);
+    let dari = parseInt($('filter-dari').value, 10);
+    let sampai = parseInt($('filter-sampai').value, 10);
+    const banding = $('filter-banding').value ? parseInt($('filter-banding').value, 10) : null;
+
+    if (dari > sampai) {                    // rentang terbalik: ikuti dropdown yang baru diubah
+        if (dari !== state.dari) sampai = dari; else dari = sampai;
+    }
+
+    state.tahun = tahun;
+    state.dari = dari;
+    state.sampai = sampai;
+    state.banding = banding === tahun ? null : banding;
+    isiFilter();
+    reloadAll();
 }
 
 function reloadAll() {
-    state.tahun = parseInt(document.getElementById('filter-tahun').value, 10);
-    updatePeriodeBadge();
     const aktif = document.querySelector('.section.active');
     if (aktif) loadSection(aktif.id.replace('sec-', ''));
 }
@@ -195,66 +274,156 @@ function switchSection(name, el) {
     el.classList.add('active');
     const titles = {keuangan:'Keuangan', perwakilan:'Perwakilan', acr:'ACR', sdm:'SDM & Kinerja'};
     document.getElementById('page-title').textContent = titles[name] || name;
+    $('grup-banding').style.display = name === 'keuangan' ? '' : 'none';   // perbandingan hanya di tab Keuangan
     loadSection(name);
 }
 
+// Banner peringatan kalau rentang bulan yang dipilih melewati bulan terakhir yang ada datanya
+function tampilkanPeringatan(name) {
+    const aktif = document.getElementById('sec-' + name);
+    if (!aktif) return;
+    const pesan = [];
+    const cek = t => {
+        const ada = bulanTerakhir(t);
+        if (state.sampai > ada) {
+            const awal = Math.max(state.dari, ada + 1);
+            const bln = awal === state.sampai ? MONTHS[awal - 1] : `${MONTHS[awal - 1]}–${MONTHS[state.sampai - 1]}`;
+            pesan.push(`Data ${bln} ${t} belum tersedia`);
+        }
+    };
+    cek(state.tahun);
+    if (name === 'keuangan' && state.banding !== null) cek(state.banding);
+
+    let el = $('peringatan-data');
+    if (!pesan.length) { if (el) el.remove(); return; }
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'peringatan-data';
+        el.style.cssText = 'background:#FFF8E6;border:1px solid #F5A623;color:#7A5200;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;';
+    }
+    el.textContent = '⚠ ' + pesan.join('. ') + '. Grafik dan angka hanya mencakup bulan yang datanya sudah ada.';
+    aktif.prepend(el);
+}
+
 function loadSection(name) {
+    if (state.tahun === null) return;
+    tampilkanPeringatan(name);
     switch(name) {
         case 'keuangan':   loadKeuangan(); break;
-        case 'perwakilan': loadPerwakilan('semua_dana'); break;
-        case 'acr':        loadACR('zakat'); break;
+        case 'perwakilan': loadPerwakilan(state.jenisPerwakilan); loadDanaAmil(); break;
+        case 'acr':        loadACR(state.jenisACR); break;
         case 'sdm':        loadSDM(); break;
     }
 }
-async function loadKeuangan() {
-    const [rasio, biaya, rkat] = await Promise.all([
-        fetch('/api/rasio-operasional').then(r=>r.json()),
-        fetch('/api/struktur-biaya').then(r=>r.json()),
-        fetch('/api/overview-rkat').then(r=>r.json()),
-    ]);
 
+// ══════════════════════════════════════════════════════════════════════
+// KEUANGAN
+// ══════════════════════════════════════════════════════════════════════
+const SINGKAT_BIAYA = {
+    'Beban Pegawai': 'Pegawai',
+    'Beban Pengembangan': 'Pengembangan',
+    'Beban Perjalanan Dinas': 'Dinas',
+    'Beban Operasional Kantor': 'Ops Kantor',
+    'Beban Habis Pakai': 'Habis Pakai',
+    'Beban Cetak': 'Cetak',
+    'Beban Administrasi': 'Administrasi',
+    'Beban Pajak': 'Pajak',
+    'Beban BBM dan Tol': 'BBM & Tol',
+    'Beban Pengiriman': 'Pengiriman',
+    'Beban Pengadaan Aset': 'Aset',
+    'Beban Perbaikan': 'Perbaikan',
+};
+const singkat = k => SINGKAT_BIAYA[k] || k.replace('Beban ', '');
+
+async function loadKeuangan() {
     const th = state.tahun;
-    const thLalu = th - 1;
-    const dIni  = rasio.find(r => r.tahun === th);
-    const dLalu = rasio.find(r => r.tahun === thLalu);
-    const idCharts = ['chart-rasio-yoy', 'chart-komposisi-rkat', 'chart-komposisi-realisasi', 'chart-rkat', 'chart-biaya-yoy'];    if (!dIni) {
-        const pesan = `Data keuangan ${th} belum tersedia`;
-        document.getElementById('kpi-rasio').innerHTML = `<div class="empty-state">${pesan}</div>`;
+    const tb = state.banding;
+    const rentang = labelRentang();
+    const idCharts = ['chart-rasio-bulanan', 'chart-rkat', 'chart-biaya'];
+
+    let rasio, rkat, biaya, rasioB = null, rkatB = [];
+    try {
+        [rasio, rkat, biaya] = await Promise.all([
+            getData('/api/rasio-operasional'),
+            getData('/api/overview-rkat'),
+            getData('/api/struktur-biaya'),
+        ]);
+        if (tb !== null) {
+            [rasioB, rkatB] = await Promise.all([
+                getData('/api/rasio-operasional', tb),
+                getData('/api/overview-rkat', tb),
+            ]);
+        }
+    } catch (e) {
+        console.error(e);
+        $('kpi-rasio').innerHTML = `<div class="empty-state">Data keuangan belum bisa dimuat</div>`;
+        idCharts.forEach(id => { destroyChart(id); setEmpty(id, true, 'Data belum bisa dimuat'); });
+        return;
+    }
+
+    if (rasio.bulanan.length === 0) {
+        const pesan = `Data keuangan ${th} (${rentang}) belum tersedia`;
+        $('kpi-rasio').innerHTML = `<div class="empty-state">${pesan}</div>`;
+        $('hint-banding').textContent = '';
         idCharts.forEach(id => { destroyChart(id); setEmpty(id, true, pesan); });
         return;
     }
     idCharts.forEach(id => setEmpty(id, false));
 
-    const label = dIni.periode;      // contoh: Jan-Agt
-    document.getElementById('title-komposisi').textContent = `Komposisi RKAT vs Realisasi ${th}`;    document.getElementById('title-rkat').textContent  = `Overview RKAT ${th}`;
-    document.getElementById('title-biaya').textContent = `Perbandingan Biaya Operasioanal ${thLalu} vs ${th} (${label})`;
+    const bandingAda = tb !== null && rasioB.bulanan.length > 0;
 
-    // ── KPI ──
-    const pct = (a, b) => (a != null && b) ? ((a - b) / b * 100) : null;
-    const pctPH = dLalu ? pct(dIni.penghimpunan, dLalu.penghimpunan) : null;
-    const pctOp = dLalu ? pct(dIni.operasional, dLalu.operasional) : null;
-    const realisasi = dIni.penghimpunan ? dIni.operasional / dIni.penghimpunan * 100 : 0;
-    const target = Number(dIni.target_rasio);
-    const targetMet = realisasi < target;
+    // ── 8 KPI ──
+    const ph = rasio.total.penghimpunan;
+    const op = rasio.total.operasional;
+    const target = Number(rasio.total.target_rasio);
+    const realisasiRasio = ph ? op / ph * 100 : 0;
+    const targetMet = realisasiRasio < target;
     const rasioIdeal = 1;
+
+    const rkatTotal = sum(rkat, 'rkat');
+    const realTotal = sum(rkat, 'realisasi');
+    const pctRkat = rkatTotal ? realTotal / rkatTotal * 100 : null;
+
+    const pct = (a, b) => (a != null && b) ? ((a - b) / b * 100) : null;
+    const pctPH = bandingAda ? pct(ph, rasioB.total.penghimpunan) : null;
+    const pctOp = bandingAda ? pct(op, rasioB.total.operasional) : null;
+    const pctRk = bandingAda && rkatB.length ? pct(rkatTotal, sum(rkatB, 'rkat')) : null;
+    const pctRe = bandingAda && rkatB.length ? pct(realTotal, sum(rkatB, 'realisasi')) : null;
     const capaian = (pctPH !== null && pctPH !== 0 && pctOp !== null) ? pctOp / pctPH : null;
 
+    // naikBagus: true = naik itu baik (hijau), false = naik itu buruk (merah), null = netral
     const sub = (p, naikBagus) => {
-        if (p === null) return `<div class="kpi-sub text-muted">Data ${thLalu} belum tersedia</div>`;
+        if (tb === null) return '';
+        if (p === null) return `<div class="kpi-sub text-muted">Data ${tb} belum tersedia</div>`;
         const naik = p >= 0;
-        return `<div class="kpi-sub ${naik === naikBagus ? 'up' : 'down'}">${naik ? '▲' : '▼'} ${fmtDec(Math.abs(p))}% vs ${thLalu}</div>`;
+        const kelas = naikBagus === null ? 'text-muted' : (naik === naikBagus ? 'up' : 'down');
+        return `<div class="kpi-sub ${kelas}">${naik ? '▲' : '▼'} ${fmtDec(Math.abs(p))}% vs ${tb}</div>`;
     };
+    const subCapaian = capaian !== null
+        ? `<div class="kpi-sub" style="color:${capaian < rasioIdeal ? '#0D9488' : '#E74C3C'}">${capaian < rasioIdeal ? 'Ideal (< 1)' : 'Di atas ideal'}</div>`
+        : `<div class="kpi-sub text-muted">${tb === null ? 'Pilih tahun pembanding di filter' : `Data ${tb} belum tersedia`}</div>`;
 
-    document.getElementById('kpi-rasio').innerHTML = `
+    $('kpi-rasio').innerHTML = `
         <div class="kpi-card">
-            <div class="kpi-label">Penghimpunan ${label} ${th}</div>
-            <div class="kpi-value small">${fmtFull(dIni.penghimpunan)}</div>
+            <div class="kpi-label">Penghimpunan ${rentang} ${th}</div>
+            <div class="kpi-value small">${fmtFull(ph)}</div>
             ${sub(pctPH, true)}
         </div>
         <div class="kpi-card accent-teal">
-            <div class="kpi-label">Operasional ${label} ${th}</div>
-            <div class="kpi-value small">${fmtFull(dIni.operasional)}</div>
+            <div class="kpi-label">Operasional ${rentang} ${th}</div>
+            <div class="kpi-value small">${fmtFull(op)}</div>
             ${sub(pctOp, false)}
+        </div>
+        <div class="kpi-card accent-yellow">
+            <div class="kpi-label">RKAT ${rentang} ${th}</div>
+            <div class="kpi-value small">${rkat.length ? fmtFull(rkatTotal) : '-'}</div>
+            ${sub(pctRk, null)}
+        </div>
+        <div class="kpi-card accent-orange">
+            <div class="kpi-label">Realisasi Pengeluaran ${rentang} ${th}</div>
+            <div class="kpi-value small">${rkat.length ? fmtFull(realTotal) : '-'}</div>
+            ${pctRkat === null ? '' : `<div class="kpi-sub text-muted">Terpakai ${fmtPct(pctRkat)} dari RKAT</div>`}
+            ${sub(pctRe, null)}
         </div>
         <div class="kpi-card accent-yellow">
             <div class="kpi-label">Target Rasio Operasional</div>
@@ -262,7 +431,7 @@ async function loadKeuangan() {
         </div>
         <div class="kpi-card accent-orange">
             <div class="kpi-label">Realisasi Rasio</div>
-            <div class="kpi-value">${fmtDec(realisasi)}%</div>
+            <div class="kpi-value">${fmtDec(realisasiRasio)}%</div>
             <div class="kpi-sub" style="color:${targetMet ? '#0D9488' : '#E74C3C'}">${targetMet ? 'Mencapai target' : 'Belum mencapai target'}</div>
         </div>
         <div class="kpi-card">
@@ -272,65 +441,75 @@ async function loadKeuangan() {
         <div class="kpi-card ${capaian === null ? '' : (capaian < rasioIdeal ? 'accent-teal' : 'accent-red')}">
             <div class="kpi-label">Capaian Rasio Pertumbuhan</div>
             <div class="kpi-value">${capaian === null ? '-' : fmtDec(capaian)}</div>
-            ${capaian === null
-                ? `<div class="kpi-sub text-muted">Data ${thLalu} belum tersedia</div>`
-                : `<div class="kpi-sub" style="color:${capaian < rasioIdeal ? '#0D9488' : '#E74C3C'}">${capaian < rasioIdeal ? 'Ideal (< 1)' : 'Di atas ideal'}</div>`}
+            ${subCapaian}
         </div>
     `;
 
-    // ── Chart Penghimpunan vs Operasional ──
-    destroyChart('chart-rasio-yoy');
-    charts['chart-rasio-yoy'] = new Chart(document.getElementById('chart-rasio-yoy'), {
-        type: 'bar',
-        data: {
-            labels: [String(thLalu), String(th)],
-            datasets: [
-                { label: 'Penghimpunan', data: [dLalu ? dLalu.penghimpunan : null, dIni.penghimpunan], backgroundColor: C.blue, borderRadius: 6 },
-                { label: 'Operasional', data: [dLalu ? dLalu.operasional : null, dIni.operasional], backgroundColor: C.yellow, borderRadius: 6 },
-            ]
-        },
-        plugins: [barValueLabels],
+    // ── Line chart Penghimpunan vs Operasional per bulan ──
+    $('title-rasio-bulanan').textContent =
+        `Penghimpunan vs Operasional per Bulan (${rentang} ${th}${tb !== null ? ` vs ${tb}` : ''})`;
+    $('hint-banding').textContent = tb === null ? '' : (bandingAda
+        ? `Garis putus-putus = ${tb}.` + (rasioB.ada_dummy ? ` Data ${tb} masih dummy (bukan data asli).` : '')
+        : `Data ${tb} untuk periode ini belum tersedia.`);
+
+    // hanya bulan yang ada datanya (di tahun utama atau tahun pembanding)
+    const bulanRange = [];
+    for (let b = state.dari; b <= state.sampai; b++) {
+        if (rasio.bulanan.some(r => r.bulan === b) || (bandingAda && rasioB.bulanan.some(r => r.bulan === b))) bulanRange.push(b);
+    }
+    const seri = (data, kolom) => bulanRange.map(b => {
+        const r = data.bulanan.find(x => x.bulan === b);
+        return r ? Number(r[kolom]) : null;
+    });
+    const gaya = { borderWidth: 3, cubicInterpolationMode: 'monotone', pointRadius: 5 };
+    const gayaBanding = { borderWidth: 2, borderDash: [6, 4], cubicInterpolationMode: 'monotone', pointRadius: 3 };
+    const sufiks = (t) => tb !== null ? ` ${t}` : '';
+
+    const datasetsLine = [
+        { label: 'Penghimpunan' + sufiks(th), data: seri(rasio, 'penghimpunan'), borderColor: C.blue, backgroundColor: C.blue, pointBackgroundColor: C.blue, ...gaya },
+        { label: 'Operasional' + sufiks(th), data: seri(rasio, 'operasional'), borderColor: C.orange, backgroundColor: C.orange, pointBackgroundColor: C.orange, ...gaya },
+    ];
+    if (bandingAda) {
+        datasetsLine.push(
+            { label: `Penghimpunan ${tb}`, data: seri(rasioB, 'penghimpunan'), borderColor: C.blueLight, backgroundColor: C.blueLight, pointBackgroundColor: C.blueLight, ...gayaBanding },
+            { label: `Operasional ${tb}`, data: seri(rasioB, 'operasional'), borderColor: C.yellow, backgroundColor: C.yellow, pointBackgroundColor: C.yellow, ...gayaBanding },
+        );
+    }
+
+    destroyChart('chart-rasio-bulanan');
+    charts['chart-rasio-bulanan'] = new Chart($('chart-rasio-bulanan'), {
+        type: 'line',
+        data: { labels: bulanRange.map(b => MONTHS[b - 1]), datasets: datasetsLine },
+        plugins: bandingAda ? [] : [lineValueLabels],     // mode perbandingan: nilai lewat tooltip saja
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { top: 16, right: 24, left: 8 } },
             plugins: {
                 legend: { position: 'top' },
                 tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtFull(ctx.parsed.y)}` } },
             },
-            scales: { y: { beginAtZero: true, grace: '15%', ticks: { callback: v => fmtRp(v) } } },
+            scales: {
+                y: { beginAtZero: true, grace: '12%', ticks: { callback: v => fmtAxis(v) } },
+                x: { offset: true, ticks: { padding: 10 } },
+            },
         },
     });
 
-    // ── Chart RKAT (komposisi + overview) ──
-    destroyChart('chart-komposisi-rkat');
-    destroyChart('chart-komposisi-realisasi');
+    // ── Overview RKAT vs Realisasi (bar horizontal) ──
     destroyChart('chart-rkat');
-    const rkatTh = rkat.filter(r => r.tahun === th);
-    if (rkatTh.length === 0) {
-        setEmpty('chart-komposisi-rkat', true, `Data RKAT ${th} belum tersedia`);
-        setEmpty('chart-komposisi-realisasi', true, `Data RKAT ${th} belum tersedia`);
-        setEmpty('chart-rkat', true, `Data RKAT ${th} belum tersedia`);
+    $('title-rkat').textContent = `Overview RKAT ${th} (${rentang})`;
+    if (rkat.length === 0) {
+        setEmpty('chart-rkat', true, `Data RKAT ${th} (${rentang}) belum tersedia`);
     } else {
-        const labelPos = rkatTh.map(r => r.pos_anggaran);
-        const warnaPos = [C.blue, C.teal, C.yellow, C.purple, C.gray].slice(0, rkatTh.length);
-        const nilaiRkat = rkatTh.map(r => Number(r.rkat));
-        const nilaiReal = rkatTh.map(r => Number(r.realisasi));
-        const sum = a => a.reduce((s, v) => s + v, 0);
-
-        document.getElementById('donut-title-rkat').textContent = `RKAT · ${fmtRp(sum(nilaiRkat))}`;
-        document.getElementById('donut-title-real').textContent = `Realisasi · ${fmtRp(sum(nilaiReal))}`;
-
-        charts['chart-komposisi-rkat'] = buatDonutPos('chart-komposisi-rkat', labelPos, nilaiRkat, warnaPos);
-        charts['chart-komposisi-realisasi'] = buatDonutPos('chart-komposisi-realisasi', labelPos, nilaiReal, warnaPos);
-
-        // RKAT vs Realisasi (label Realisasi + persen capaian)
-        charts['chart-rkat'] = new Chart(document.getElementById('chart-rkat'), {
+        rkat.sort((a, b) => Number(a.rkat) - Number(b.rkat));   // batang terkecil di atas
+        charts['chart-rkat'] = new Chart($('chart-rkat'), {
             type: 'bar',
             data: {
-                labels: rkatTh.map(r => r.pos_anggaran),
+                labels: rkat.map(r => r.pos_anggaran),
                 datasets: [
-                    { label: 'RKAT', data: rkatTh.map(r => r.rkat), backgroundColor: C.bluePale, borderRadius: 6 },
-                    { label: 'Realisasi', data: rkatTh.map(r => r.realisasi), backgroundColor: C.blue, borderRadius: 6 },
+                    { label: 'RKAT', data: rkat.map(r => Number(r.rkat)), backgroundColor: C.bluePale, borderRadius: 6 },
+                    { label: 'Realisasi', data: rkat.map(r => Number(r.realisasi)), backgroundColor: C.blue, borderRadius: 6 },
                 ]
             },
             plugins: [barValueLabels],
@@ -342,66 +521,46 @@ async function loadKeuangan() {
                     legend: { position: 'top' },
                     tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtFull(ctx.parsed.x)}` } },
                     barValueLabels: {
-                        formatter: (v, di, i) => (di === 1 && rkatTh[i].rkat)
-                            ? `${fmt(v)} (${fmtPct(v / rkatTh[i].rkat * 100)})`
+                        formatter: (v, di, i) => (di === 1 && rkat[i].rkat)
+                            ? `${fmt(v)} (${fmtPct(v / rkat[i].rkat * 100)})`
                             : fmt(v),
                     },
                 },
-                scales: { x: { beginAtZero: true, grace: '40%', ticks: { callback: v => fmtRp(v) } } },
+                scales: { x: { beginAtZero: true, grace: '40%', ticks: { callback: v => fmtAxis(v) } } },
             },
         });
     }
 
-    // ── Chart Struktur Biaya (horizontal, nama disingkat) ──
-    destroyChart('chart-biaya-yoy');
-    const SINGKAT_BIAYA = {
-        'Beban Pegawai': 'Pegawai',
-        'Beban Pengembangan': 'Pengembangan',
-        'Beban Perjalanan Dinas': 'Dinas',
-        'Beban Operasional Kantor': 'Ops Kantor',
-        'Beban Habis Pakai': 'Habis Pakai',
-        'Beban Cetak': 'Cetak',
-        'Beban Administrasi': 'Administrasi',
-        'Beban Pajak': 'Pajak',
-        'Beban BBM dan Tol': 'BBM & Tol',
-        'Beban Pengiriman': 'Pengiriman',
-        'Beban Pengadaan Aset': 'Aset',
-        'Beban Perbaikan': 'Perbaikan',
-    };
-    const singkat = k => SINGKAT_BIAYA[k] || k.replace('Beban ', '');
-
-    const kategori = [...new Set(biaya.filter(b => b.tahun === th || b.tahun === thLalu).map(b => b.kategori))];
-    if (kategori.length === 0) {
-        setEmpty('chart-biaya-yoy', true, `Data struktur biaya ${th} belum tersedia`);
+    // ── Struktur Biaya Operasional (horizontal, nama disingkat, terkecil di atas) ──
+    destroyChart('chart-biaya');
+    $('title-biaya').textContent = `Struktur Biaya Operasional ${th} (${rentang})`;
+    if (biaya.length === 0) {
+        setEmpty('chart-biaya', true, `Data struktur biaya ${th} (${rentang}) belum tersedia`);
     } else {
-        const nilai = (tahun, k) => { const r = biaya.find(b => b.tahun === tahun && b.kategori === k); return r ? r.nominal : null; };
-        // urutkan dari biaya terkecil (paling efisien) di atas
-        const urut = k => nilai(th, k) ?? nilai(thLalu, k) ?? 0;
-        kategori.sort((a, b) => urut(a) - urut(b));
-
-        const datasets = [
-            { label: String(thLalu), data: kategori.map(k => nilai(thLalu, k)), backgroundColor: C.bluePale, borderRadius: 4 },
-            { label: String(th),     data: kategori.map(k => nilai(th, k)),     backgroundColor: C.blue,     borderRadius: 4 },
-        ].filter(d => d.data.some(v => v !== null));
-
-        charts['chart-biaya-yoy'] = new Chart(document.getElementById('chart-biaya-yoy'), {
+        biaya.sort((a, b) => Number(a.nominal) - Number(b.nominal));   // batang terkecil di atas
+        const totalBiaya = sum(biaya, 'nominal');
+        const porsi = v => totalBiaya ? v / totalBiaya * 100 : 0;
+        charts['chart-biaya'] = new Chart($('chart-biaya'), {
             type: 'bar',
-            data: { labels: kategori.map(singkat), datasets },
+            data: {
+                labels: biaya.map(b => singkat(b.kategori)),
+                datasets: [{ label: String(th), data: biaya.map(b => Number(b.nominal)), backgroundColor: C.blue, borderRadius: 4 }],
+            },
             plugins: [barValueLabels],
             options: {
                 indexAxis: 'y',
                 responsive: true,
                 maintainAspectRatio: false,
                 plugins: {
-                    legend: { position: 'top' },
+                    legend: { display: false },
                     tooltip: { callbacks: {
-                        title: items => kategori[items[0].dataIndex],
-                        label: ctx => `${ctx.dataset.label}: ${fmtFull(ctx.parsed.x)}`,
+                        title: items => biaya[items[0].dataIndex].kategori,
+                        label: ctx => `${fmtFull(ctx.parsed.x)} (${fmtPct(porsi(ctx.parsed.x))})`,
                     } },
-                    barValueLabels: { fontSize: 10 },
+                    barValueLabels: { fontSize: 10, formatter: v => `${fmt(v)} (${fmtPct(porsi(v))})` },
                 },
                 scales: {
-                    x: { beginAtZero: true, grace: '12%', ticks: { callback: v => fmtRp(v) } },
+                    x: { beginAtZero: true, grace: '30%', ticks: { callback: v => fmtAxis(v) } },
                     y: { ticks: { font: { size: 11 } } },
                 },
             },
@@ -409,9 +568,11 @@ async function loadKeuangan() {
     }
 }
 
-// Nama tampilan perwakilan (di database tetap DKJ)
-const NAMA_PERWAKILAN = { 'DKJ': 'Jakarta' };
-const namaPw = n => NAMA_PERWAKILAN[n] || n;
+// ══════════════════════════════════════════════════════════════════════
+// PERWAKILAN: rasio operasional + summary dana amil
+// ══════════════════════════════════════════════════════════════════════
+// Nama tampilan perwakilan (DKJ / JAKARTA / Jakarta di database → "Jakarta")
+const namaPw = n => /^(jakarta|dkj)$/i.test(String(n).trim()) ? 'Jakarta' : n;
 const BATAS_RASIO = 10; // <= 10% hijau, > 10% merah
 
 async function loadPerwakilan(jenis, btn) {
@@ -419,13 +580,27 @@ async function loadPerwakilan(jenis, btn) {
         btn.parentElement.querySelectorAll('.toggle-btn').forEach(b=>b.classList.remove('active'));
         btn.classList.add('active');
     }
-    const raw = await fetch(`/api/rasio-perwakilan?jenis=${jenis}`).then(r=>r.json());
+    if (jenis) state.jenisPerwakilan = jenis;
+
+    let raw;
+    try {
+        raw = await getData('/api/rasio-perwakilan', state.tahun, `&jenis=${state.jenisPerwakilan}`);
+    } catch (e) {
+        console.error(e);
+        raw = [];
+    }
+    destroyChart('chart-perwakilan');
+    if (raw.length === 0) {
+        setEmpty('chart-perwakilan', true, `Data perwakilan ${state.tahun} (${labelRentang()}) belum tersedia`);
+        return;
+    }
+    setEmpty('chart-perwakilan', false);
+
     // paling efisien (rasio terendah) di atas
     const data = raw.map(d => ({ ...d, rasio: Number(d.rasio) })).sort((a, b) => a.rasio - b.rasio);
     const warna = r => r <= BATAS_RASIO ? C.teal : C.red;
 
-    destroyChart('chart-perwakilan');
-    charts['chart-perwakilan'] = new Chart(document.getElementById('chart-perwakilan'), {
+    charts['chart-perwakilan'] = new Chart($('chart-perwakilan'), {
         type: 'bar',
         data: {
             labels: data.map(d => namaPw(d.perwakilan)),
@@ -435,6 +610,7 @@ async function loadPerwakilan(jenis, btn) {
         options: {
             indexAxis: 'y',
             responsive: true,
+            maintainAspectRatio: false,
             plugins: {
                 legend: { display: false },
                 tooltip: { callbacks: { label: ctx => `Rasio Operasional: ${fmtPct(ctx.parsed.x)}` } },
@@ -443,21 +619,75 @@ async function loadPerwakilan(jenis, btn) {
             scales: { x: { beginAtZero: true, grace: '15%' } },
         },
     });
-
-    const tbody = document.querySelector('#tbl-perwakilan tbody');
-    tbody.innerHTML = data.map((d, i) => {
-        const baik = d.rasio <= BATAS_RASIO;
-        const cls = baik ? 'green' : 'red';
-        const statusLabel = baik ? 'Efisien' : 'Tidak Efisien';
-        const statusColor = baik ? '#0D9488' : '#E74C3C';
-        return `<tr>
-            <td>${i+1}</td><td>${namaPw(d.perwakilan)}</td><td>${fmtPct(d.rasio)}</td>
-            <td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${statusColor};margin-right:6px;vertical-align:middle;"></span>${statusLabel}</td>
-            <td><div class="progress-bar"><div class="progress-fill ${cls}" style="width:${Math.min(d.rasio*4,100)}%"></div></div></td>
-        </tr>`;
-    }).join('');
 }
 
+async function loadDanaAmil() {
+    let rows;
+    try {
+        rows = await getData('/api/dana-amil');
+    } catch (e) {
+        console.error(e);
+        rows = [];
+    }
+    const tbody = document.querySelector('#tbl-dana-amil tbody');
+    destroyChart('chart-dana-amil');
+    if (rows.length === 0) {
+        const pesan = `Data dana amil ${state.tahun} (${labelRentang()}) belum tersedia`;
+        setEmpty('chart-dana-amil', true, pesan);
+        tbody.innerHTML = `<tr><td colspan="6" class="text-muted">${pesan}</td></tr>`;
+        return;
+    }
+    setEmpty('chart-dana-amil', false);
+
+    // batang terkecil di atas: urut PHP Hak Amil dari yang terkecil
+    rows.sort((a, b) => Number(a.php_hak_amil) - Number(b.php_hak_amil));
+
+    charts['chart-dana-amil'] = new Chart($('chart-dana-amil'), {
+        type: 'bar',
+        data: {
+            labels: rows.map(r => namaPw(r.perwakilan)),
+            datasets: [
+                { label: 'PHP Hak Amil', data: rows.map(r => Number(r.php_hak_amil)), backgroundColor: C.blue, borderRadius: 4 },
+                { label: 'Penyaluran Hak Amil', data: rows.map(r => Number(r.penyaluran_hak_amil)), backgroundColor: C.yellow, borderRadius: 4 },
+            ]
+        },
+        plugins: [barValueLabels],
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'top' },
+                tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtFull(ctx.parsed.x)}` } },
+                barValueLabels: { fontSize: 10 },
+            },
+            scales: {
+                x: { beginAtZero: true, grace: '15%', ticks: { callback: v => fmtAxis(v) } },
+                y: { ticks: { font: { size: 11 } } },
+            },
+        },
+    });
+
+    // ── Tabel summary (format slide Canva) ──
+    const totPHP = sum(rows, 'php_hak_amil');
+    const totPeny = sum(rows, 'penyaluran_hak_amil');
+    const warnaSaldo = v => v < 0 ? ' style="color:#E74C3C"' : '';
+    tbody.innerHTML = rows.map((r, i) => `<tr>
+        <td>${i + 1}</td>
+        <td>${namaPw(r.perwakilan)}</td>
+        <td>${fmtFull(r.php_hak_amil)}</td>
+        <td>${fmtFull(r.penyaluran_hak_amil)}</td>
+        <td${warnaSaldo(r.saldo_ops)}>${fmtFull(r.saldo_ops)}</td>
+        <td>${r.pemenuhan === null ? '-' : fmtPct(r.pemenuhan)}</td>
+    </tr>`).join('') + `<tr class="total-row">
+        <td></td><td>Total</td><td>${fmtFull(totPHP)}</td><td>${fmtFull(totPeny)}</td>
+        <td>${fmtFull(totPHP - totPeny)}</td><td>${totPeny ? fmtPct(totPHP / totPeny * 100) : '-'}</td>
+    </tr>`;
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// ACR
+// ══════════════════════════════════════════════════════════════════════
 const NAMA_JENIS_ACR = { zakat: 'Zakat', umum: 'Keseluruhan' };   // untuk kartu KPI
 const JUDUL_ACR = { zakat: 'Zakat', umum: 'Umum' };               // untuk judul grafik
 
@@ -471,23 +701,41 @@ function statusACR(r) {
 }
 
 async function loadACR(jenis) {
+    state.jenisACR = jenis;
     // tombol yang menyala selalu mengikuti jenis yang sedang tampil
     document.querySelectorAll('#sec-acr .toggle-btn').forEach(b => b.classList.toggle('active', b.dataset.jenis === jenis));
-    document.getElementById('title-acr').textContent = `Rasio ACR ${JUDUL_ACR[jenis] || jenis}`;
+    $('title-acr').textContent = `Rasio ACR ${JUDUL_ACR[jenis] || jenis}`;
 
-    const data = await fetch(`/api/rasio-acr?jenis=${jenis}`).then(r=>r.json());
-    const monthly = data.filter(d => d.bulan > 0).sort((a, b) => a.bulan - b.bulan);
+    let data;
+    try {
+        data = await getData('/api/rasio-acr', state.tahun, `&jenis=${jenis}`);
+    } catch (e) {
+        console.error(e);
+        data = [];
+    }
+    const monthly = data.slice().sort((a, b) => a.bulan - b.bulan);
+    destroyChart('chart-acr');
+    if (monthly.length === 0) {
+        const pesan = `Data ACR ${state.tahun} (${labelRentang()}) belum tersedia`;
+        $('kpi-acr').innerHTML = `<div class="empty-state">${pesan}</div>`;
+        setEmpty('chart-acr', true, pesan);
+        return;
+    }
+    setEmpty('chart-acr', false);
+
     const labels = monthly.map(d => MONTHS[d.bulan - 1]);
     const nama = NAMA_JENIS_ACR[jenis] || jenis;
 
-    // total kumulatif = jumlah semua bulan (tabel acr_bulanan tidak punya baris kumulatif)
+    // total kumulatif = jumlah semua bulan pada rentang yang dipilih
     const totalPH = monthly.reduce((s, d) => s + Number(d.penghimpunan), 0);
     const totalPS = monthly.reduce((s, d) => s + Number(d.penyaluran), 0);
     const cumRasio = totalPH ? totalPS / totalPH * 100 : 0;
-    const periode = monthly.length ? `${labels[0]}–${labels[labels.length - 1]} ${monthly[0].tahun}` : '-';
+    const periode = labels.length > 1
+        ? `${labels[0]}–${labels[labels.length - 1]} ${monthly[0].tahun}`
+        : `${labels[0]} ${monthly[0].tahun}`;
     const st = statusACR(cumRasio);
 
-    document.getElementById('kpi-acr').innerHTML = `
+    $('kpi-acr').innerHTML = `
         <div class="kpi-card">
             <div class="kpi-label">Total Penghimpunan ${nama}</div>
             <div class="kpi-value small">${fmtFull(totalPH)}</div>
@@ -506,8 +754,7 @@ async function loadACR(jenis) {
     `;
 
     // Penghimpunan vs Penyaluran: line chart
-    destroyChart('chart-acr');
-    charts['chart-acr'] = new Chart(document.getElementById('chart-acr'), {
+    charts['chart-acr'] = new Chart($('chart-acr'), {
         type: 'line',
         data: {
             labels,
@@ -526,70 +773,50 @@ async function loadACR(jenis) {
                 tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtFull(ctx.parsed.y)}` } },
             },
             scales: {
-                y: { beginAtZero: true, grace: '12%', ticks: { callback: v => fmtRp(v) } },
+                y: { beginAtZero: true, grace: '12%', ticks: { callback: v => fmtAxis(v) } },
                 x: { offset: true, ticks: { padding: 10 } },
             },
         },
     });
 }
 
-// Band KPI beserta titik tengahnya. Database hanya menyimpan jumlah amil per band (bukan KPI per amil),
-// jadi rata-rata KPI adalah estimasi dari titik tengah tiap band.
-const BAND_KPI = [
-    { kolom: 'band_0',     tengah: 0 },
-    { kolom: 'band_1_69',  tengah: 35 },
-    { kolom: 'band_70_89', tengah: 79.5 },
-    { kolom: 'band_90_99', tengah: 94.5 },
-    { kolom: 'band_100',   tengah: 100 },
-];
-
-function hitungKPI(k) {
-    const total = BAND_KPI.reduce((s, b) => s + Number(k[b.kolom]), 0);
-    const bobot = BAND_KPI.reduce((s, b) => s + Number(k[b.kolom]) * b.tengah, 0);
+// ══════════════════════════════════════════════════════════════════════
+// SDM & KINERJA
+// ══════════════════════════════════════════════════════════════════════
+// Database hanya menyimpan jumlah amil per band KPI; dipakai untuk persentase amil dengan KPI > 90%
+function hitungBand(k) {
+    const total = Number(k.band_0) + Number(k.band_1_69) + Number(k.band_70_89) + Number(k.band_90_99) + Number(k.band_100);
     const atas90 = Number(k.band_90_99) + Number(k.band_100);
-    return { total, atas90, rata: total ? bobot / total : 0, pct90: total ? atas90 / total * 100 : 0 };
+    return { total, atas90, pct90: total ? atas90 / total * 100 : 0 };
 }
 
 async function loadSDM() {
-    const [sdm, kpi, er] = await Promise.all([
-        fetch('/api/sdm').then(r=>r.json()).catch(()=>([])),
-        fetch('/api/capaian-kpi').then(r=>r.json()).catch(()=>([])),
-        fetch('/api/er-sosmed').then(r=>r.json()).catch(()=>([])),
-    ]);
-
     const th = state.tahun;
+    const rentang = `${labelRentang()} ${th}`;
+    const [sdm, kpi, er] = await Promise.all([
+        getData('/api/sdm').catch(() => []),
+        getData('/api/capaian-kpi').catch(() => []),
+        getData('/api/er-sosmed').catch(() => []),
+    ]);
     const urutBulan = (a, b) => a.bulan - b.bulan;
+    sdm.sort(urutBulan);
+    kpi.sort(urutBulan);
+    er.sort(urutBulan);
+    const nfI = n => Number(n).toLocaleString('id-ID');
 
-    // Bulan laporan terbaru = bulan terakhir yang punya data KPI (ikut maju otomatis tiap bulan)
-    const kpiTh = kpi.filter(k => k.tahun === th && hitungKPI(k).total > 0).sort(urutBulan);
-    const bulanAkhir = kpiTh.length ? kpiTh[kpiTh.length - 1].bulan : 12;
-
-    // ── Sumber Daya Manusia: 4 kartu untuk bulan laporan, dibandingkan dengan akhir tahun lalu ──
-    const sdmTh = sdm.filter(d => d.tahun === th && d.bulan <= bulanAkhir).sort(urutBulan);
-    const sdmBulan = sdmTh[sdmTh.length - 1];
-    const sdmLaluList = sdm.filter(d => d.tahun === th - 1).sort(urutBulan);
-    const sdmLalu = sdmLaluList[sdmLaluList.length - 1];
-
-    const elSdm = document.getElementById('kpi-sdm');
-    if (!sdmBulan) {
-        elSdm.innerHTML = `<div class="empty-state">Data SDM ${th} belum tersedia</div>`;
+    // ── Sumber Daya Manusia: 4 kartu untuk bulan terakhir pada rentang ──
+    const elSdm = $('kpi-sdm');
+    if (sdm.length === 0) {
+        elSdm.innerHTML = `<div class="empty-state">Data SDM ${rentang} belum tersedia</div>`;
     } else {
-        const per = `${MONTHS[sdmBulan.bulan - 1]} ${th}`;
-        const nfI = n => n.toLocaleString('id-ID');
         const hitung = d => {
             const a = Number(d.amil), s = Number(d.sobat_zakat), m = Number(d.magang);
             return { amil: a, sobat: s, magang: m, total: a + s + m };
         };
-        const now = hitung(sdmBulan);
-        const prev = sdmLalu ? hitung(sdmLalu) : null;
-        const sub = k => {
-            let teks = per;
-            if (prev) {
-                const d = now[k] - prev[k];
-                teks = `${d === 0 ? `Sama dengan ${th - 1}` : `${d > 0 ? '▲' : '▼'} ${nfI(Math.abs(d))} vs ${th - 1}`} · ${per}`;
-            }
-            return `<div class="kpi-sub text-muted">${teks}</div>`;
-        };
+        const akhir = sdm[sdm.length - 1];
+        const now = hitung(akhir);
+        const per = `${MONTHS[akhir.bulan - 1]} ${th}`;
+        const sub = () => `<div class="kpi-sub text-muted">${per}</div>`;
         elSdm.innerHTML = `
             <div class="kpi-card">
                 <div class="kpi-label">Total SDM</div>
@@ -614,23 +841,22 @@ async function loadSDM() {
         `;
     }
 
-    // ── Kinerja Amil (dihitung dari tabel capaian_kpi) ──
-    const elKin = document.getElementById('kpi-kinerja');
-    if (kpiTh.length === 0) {
-        elKin.innerHTML = `<div class="empty-state">Data KPI amil ${th} belum tersedia</div>`;
+    // ── Kinerja Amil + grouped bar capaian KPI per bulan (jumlah amil per band) ──
+    const elKin = $('kpi-kinerja');
+    destroyChart('chart-kpi-rata');
+    if (kpi.length === 0) {
+        elKin.innerHTML = `<div class="empty-state">Data KPI amil ${rentang} belum tersedia</div>`;
+        setEmpty('chart-kpi-rata', true, `Data KPI ${rentang} belum tersedia`);
     } else {
-        const hasil = kpiTh.map(hitungKPI);
-        const h = hasil[hasil.length - 1];
-        const akhir = kpiTh[kpiTh.length - 1];
-        const rata = hasil.reduce((s, x) => s + x.rata, 0) / hasil.length;
-        const rentang = kpiTh.length === 1
-            ? `${MONTHS[akhir.bulan - 1]} ${th}`
-            : `${MONTHS[kpiTh[0].bulan - 1]}–${MONTHS[akhir.bulan - 1]} ${th}`;
+        setEmpty('chart-kpi-rata', false);
+        const rata = kpi.reduce((s, k) => s + Number(k.rata_rata_kpi), 0) / kpi.length;
+        const akhir = kpi[kpi.length - 1];
+        const h = hitungBand(akhir);
         elKin.innerHTML = `
             <div class="kpi-card">
-                <div class="kpi-label">Rata-rata KPI Amil ${th}</div>
+                <div class="kpi-label">Rata-rata KPI Amil</div>
                 <div class="kpi-value">${fmtPct(rata)}</div>
-                <div class="kpi-sub text-muted">Estimasi dari sebaran band · ${rentang}</div>
+                <div class="kpi-sub text-muted">Rata-rata ${kpi.length} bulan · ${rentang}</div>
             </div>
             <div class="kpi-card accent-teal">
                 <div class="kpi-label">Amil dengan KPI &gt; 90%</div>
@@ -638,55 +864,103 @@ async function loadSDM() {
                 <div class="kpi-sub text-muted">${h.atas90} dari ${h.total} amil · ${MONTHS[akhir.bulan - 1]} ${th}</div>
             </div>
         `;
-    }
 
-    // ── Capaian KPI (tampilan tetap, bulannya ikut data) ──
-    destroyChart('chart-kpi-band');
-    if (kpiTh.length === 0) {
-        setEmpty('chart-kpi-band', true, `Data KPI ${th} belum tersedia`);
-    } else {
-        setEmpty('chart-kpi-band', false);
-        charts['chart-kpi-band'] = new Chart(document.getElementById('chart-kpi-band'), {
+        // grouped bar: satu kelompok per bulan, satu batang per band capaian (gelap = capaian lebih tinggi)
+        const BAND_KPI = [
+            { kolom: 'band_0',     label: '0%',     warna: C.gray },
+            { kolom: 'band_1_69',  label: '1–69%',  warna: C.bluePale },
+            { kolom: 'band_70_89', label: '70–89%', warna: C.blueLight },
+            { kolom: 'band_90_99', label: '90–99%', warna: C.blue },
+            { kolom: 'band_100',   label: '100%',   warna: C.navy },
+        ];
+        charts['chart-kpi-rata'] = new Chart($('chart-kpi-rata'), {
             type: 'bar',
             data: {
-                labels: kpiTh.map(k => MONTHS[k.bulan - 1]),
-                datasets: [
-                    { label: '0%', data: kpiTh.map(k=>k.band_0), backgroundColor: C.gray },
-                    { label: '1-69%', data: kpiTh.map(k=>k.band_1_69), backgroundColor: C.red },
-                    { label: '70-89%', data: kpiTh.map(k=>k.band_70_89), backgroundColor: C.yellow },
-                    { label: '90-99%', data: kpiTh.map(k=>k.band_90_99), backgroundColor: C.blueLight },
-                    { label: '100%', data: kpiTh.map(k=>k.band_100), backgroundColor: C.teal },
-                ]
+                labels: kpi.map(k => MONTHS[k.bulan - 1]),
+                datasets: BAND_KPI.map(b => ({
+                    label: b.label,
+                    data: kpi.map(k => Number(k[b.kolom])),
+                    backgroundColor: b.warna,
+                    borderRadius: 3,
+                    categoryPercentage: 0.85,
+                    barPercentage: 0.95,
+                })),
             },
-            options: { responsive: true, plugins: { legend: { position: 'top' } }, scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } } }
+            plugins: [barValueLabels],
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'top', title: { display: true, text: 'Capaian KPI:', padding: { right: 4 } } },
+                    tooltip: { callbacks: { label: ctx => `Capaian ${ctx.dataset.label}: ${nfI(ctx.parsed.y)} amil` } },
+                    barValueLabels: { fontSize: 9 },
+                },
+                scales: {
+                    y: { beginAtZero: true, grace: '12%', ticks: { precision: 0 }, title: { display: true, text: 'Jumlah amil' } },
+                },
+            },
         });
     }
 
     // ── Kinerja Sosmed (Engagement Rate) ──
-    const elSos = document.getElementById('kpi-sosmed');
-    const e = er.find(x => x.tahun === th);
-    if (!e) {
-        elSos.innerHTML = `<div class="empty-state">Data kinerja sosmed ${th} belum tersedia</div>`;
+    const elSos = $('kpi-sosmed');
+    destroyChart('chart-er');
+    if (er.length === 0) {
+        elSos.innerHTML = `<div class="empty-state">Data kinerja sosmed ${rentang} belum tersedia</div>`;
+        setEmpty('chart-er', true, `Data kinerja sosmed ${rentang} belum tersedia`);
     } else {
-        const target = Number(e.target_er);
-        const real = Number(e.realisasi_er);
+        setEmpty('chart-er', false);
+        const target = Number(er[er.length - 1].target_er);
+        const real = er.reduce((s, x) => s + Number(x.realisasi_er), 0) / er.length;
         const tercapai = real >= target;
         const capaian = target ? ` · ${fmtPct(real / target * 100)} dari target` : '';
         elSos.innerHTML = `
             <div class="kpi-card accent-teal">
-                <div class="kpi-label">Target Engagement Rate ${e.tahun}</div>
+                <div class="kpi-label">Target Engagement Rate</div>
                 <div class="kpi-value">${fmtPct(target)}</div>
+                <div class="kpi-sub text-muted">per bulan</div>
             </div>
             <div class="kpi-card ${tercapai ? 'accent-yellow' : 'accent-red'}">
-                <div class="kpi-label">Realisasi Engagement Rate ${e.tahun}</div>
+                <div class="kpi-label">Realisasi Engagement Rate</div>
                 <div class="kpi-value">${fmtPct(real)}</div>
                 <div class="kpi-sub" style="color:${tercapai ? '#0D9488' : '#E74C3C'}">${tercapai ? '▲ Mencapai target' : '▼ Belum mencapai target'}${capaian}</div>
+                <div class="kpi-sub text-muted">Rata-rata ${er.length} bulan · ${rentang}</div>
             </div>
         `;
+
+        charts['chart-er'] = new Chart($('chart-er'), {
+            type: 'line',
+            data: {
+                labels: er.map(x => MONTHS[x.bulan - 1]),
+                datasets: [
+                    { label: 'Realisasi ER', data: er.map(x => Number(x.realisasi_er)), borderColor: C.teal, backgroundColor: C.teal, pointBackgroundColor: C.teal, borderWidth: 3, cubicInterpolationMode: 'monotone', pointRadius: 5 },
+                    { label: 'Target ER', data: er.map(x => Number(x.target_er)), borderColor: C.red, backgroundColor: C.red, pointBackgroundColor: C.red, borderWidth: 2, borderDash: [6, 4], pointRadius: 0, noLabel: true },
+                ]
+            },
+            plugins: [lineValueLabels],
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                layout: { padding: { top: 16, right: 24, left: 8 } },
+                plugins: {
+                    legend: { position: 'top' },
+                    tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtPct(ctx.parsed.y)}` } },
+                    lineValueLabels: { formatter: v => fmtPct(v) },
+                },
+                scales: {
+                    y: { beginAtZero: true, grace: '15%', ticks: { callback: v => fmtDec(v, 1) + '%' } },
+                    x: { offset: true, ticks: { padding: 10 } },
+                },
+            },
+        });
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    updatePeriodeBadge();
+document.addEventListener('DOMContentLoaded', async () => {
+    await initFilter();
+    if (state.tahun === null) {
+        $('kpi-rasio').innerHTML = '<div class="empty-state">Data keuangan belum tersedia</div>';
+        return;
+    }
     loadKeuangan();
 });
