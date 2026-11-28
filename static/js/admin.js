@@ -4,6 +4,16 @@
 
 const BULAN_NAMA = ['','Jan','Feb','Mar','Apr','Mei','Jun','Jul','Ags','Sep','Okt','Nov','Des'];
 
+// Sesi login habis (server membalas 401) → arahkan ke halaman login
+const fetchAsli = window.fetch.bind(window);
+window.fetch = async (...args) => {
+    const res = await fetchAsli(...args);
+    if (res.status === 401) {
+        setTimeout(() => { window.location.href = '/admin/login?next=/admin'; }, 1500);
+    }
+    return res;
+};
+
 // ── Sidebar toggle (sama seperti dashboard utama) ────────────
 function toggleSidebar() {
     document.querySelector('.sidebar').classList.toggle('open');
@@ -211,7 +221,10 @@ async function submitDP(mode) {
         const res = await fetch('/admin/api/upload-dp', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(dpData)
+            body: JSON.stringify({
+                ...dpData,
+                _meta: { sumber: 'excel', file: (document.getElementById('file-dp').files[0] || {}).name || '' }
+            })
         });
         const result = await res.json();
         if (result.ok) {
@@ -291,237 +304,221 @@ async function submitMustahik(e) {
 
 
 // ══════════════════════════════════════════════════════════════
-//  DOD: Tata Kelola & Keuangan
+//  DOD: Upload Excel (format kolom database)
+//  File yang diterima:
+//    - 1 sheet per jenis data, atau
+//    - 1 sheet berisi beberapa (atau semua) jenis data, tiap blok dipisah 1 baris kosong.
+//  Tiap blok dikenali dari baris judul kolomnya: tahun | bulan | kolom-kolom database.
 // ══════════════════════════════════════════════════════════════
 
-let dodData = null;
+let dodJenis = [];        // daftar jenis data DOD dari server (kolom = kolom database)
+let dodData = null;       // hasil baca file: { key: [baris, ...] }
+let dodCek = null;        // { ada: periode yang sudah ada di database, masalah: [...] }
+let dodFileName = '';
 
-function previewDOD(input) {
-    const file = input.files[0];
-    if (!file) return;
+const KOLOM_TEKS = new Set(['perwakilan', 'jenis', 'kategori', 'pos_anggaran']);
+const KOLOM_BOLEH_KOSONG = new Set(['target_rasio', 'rata_rata_kpi']);   // kosong = pakai nilai lama
+const NILAI_JENIS = {
+    'semua_dana': 'semua_dana', 'semua dana': 'semua_dana', 'seluruh dana': 'semua_dana',
+    'tidak_terikat': 'tidak_terikat', 'tidak terikat': 'tidak_terikat', 'infak tidak terikat': 'tidak_terikat',
+    'zakat': 'zakat', 'umum': 'umum', 'zis': 'umum',
+};
+const JENIS_SAH = { rasio_perwakilan: ['semua_dana', 'tidak_terikat'], acr: ['zakat', 'umum'] };
 
-    const reader = new FileReader();
-    reader.onload = function(e) {
-        try {
-            const wb = XLSX.read(e.target.result, { type: 'array' });
+function normKolom(v) {
+    return String(v ?? '').trim().toLowerCase().replace(/[\s\-–]+/g, '_');
+}
 
-            // Try to find the right sheet
-            let ws = null;
-            const targetNames = ['DASH MENTAH REV01 BULANAN', 'DASH MENTAH'];
-            for (const name of targetNames) {
-                if (wb.SheetNames.includes(name)) {
-                    ws = wb.Sheets[name];
-                    break;
+function selKosong(v) {
+    return v === null || v === undefined || String(v).trim() === '';
+}
+
+function bacaBulan(v) {
+    if (selKosong(v)) return null;
+    const n = Number(v);
+    if (Number.isInteger(n) && n >= 1 && n <= 12) return n;
+    const peta = { jan: 1, feb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, ags: 8,
+                   agt: 8, aug: 8, sep: 9, okt: 10, oct: 10, nov: 11, des: 12, dec: 12 };
+    return peta[String(v).trim().toLowerCase().slice(0, 3)] || null;
+}
+
+function bacaAngka(v) {
+    if (selKosong(v)) return null;
+    if (typeof v === 'number') return v;
+    let s = String(v).replace(/rp|%|\s/gi, '');
+    s = s.includes(',') ? s.replace(/\./g, '').replace(',', '.')        // 1.234,56
+                        : s.replace(/\.(?=\d{3}(\D|$))/g, '');          // 1.234.567
+    const n = Number(s);
+    return Number.isNaN(n) ? NaN : n;
+}
+
+// Baris judul kolom cocok dengan jenis data mana? (jenis dengan kolom terbanyak yang cocok menang)
+function cocokHeader(sel, daftarJenis) {
+    let terbaik = null;
+    for (const j of daftarJenis) {
+        const perlu = [{ nama: 'tahun', label: 'tahun' }, { nama: 'bulan', label: 'bulan' }, ...j.kolom];
+        const peta = {};
+        let lengkap = true;
+        for (const k of perlu) {
+            const idx = sel.findIndex(c => c === k.nama || c === normKolom(k.label));
+            if (idx < 0) { lengkap = false; break; }
+            peta[k.nama] = idx;
+        }
+        if (lengkap && (!terbaik || perlu.length > terbaik.jumlah)) terbaik = { jenis: j, peta, jumlah: perlu.length };
+    }
+    return terbaik;
+}
+
+// Baca seluruh workbook → { hasil: {key: [baris]}, masalah: [teks] }
+function bacaWorkbookDOD(wb, daftarJenis) {
+    const hasil = {};
+    const masalah = [];
+    daftarJenis.forEach(j => { hasil[j.key] = []; });
+
+    wb.SheetNames.forEach(namaSheet => {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[namaSheet], { header: 1, defval: null, raw: true });
+        let aktif = null;
+        rows.forEach((row, i) => {
+            row = row || [];
+            const lokasi = `Sheet "${namaSheet}" baris ${i + 1}`;
+            if (row.every(selKosong)) { aktif = null; return; }
+
+            const h = cocokHeader(row.map(normKolom), daftarJenis);
+            if (h) { aktif = h; return; }
+            if (row.filter(c => !selKosong(c)).length === 1) { aktif = null; return; }   // judul blok
+            if (!aktif) return;                                   // catatan di luar blok
+
+            const selTahun = row[aktif.peta.tahun];
+            const selBulan = row[aktif.peta.bulan];
+            if (selKosong(selTahun) && selKosong(selBulan)) { aktif = null; return; }   // akhir blok
+
+            const tahun = Number(selTahun);
+            const bulan = bacaBulan(selBulan);
+            if (!Number.isInteger(tahun) || tahun < 2000 || tahun > 2100 || !bulan) {
+                masalah.push(`${lokasi}: tahun/bulan tidak valid`);
+                return;
+            }
+
+            const baris = { tahun, bulan };
+            for (const k of aktif.jenis.kolom) {
+                const v = row[aktif.peta[k.nama]];
+                if (KOLOM_TEKS.has(k.nama)) {
+                    let teks = selKosong(v) ? '' : String(v).trim();
+                    if (k.nama === 'jenis') teks = NILAI_JENIS[teks.toLowerCase()] || teks;
+                    const sah = k.nama === 'jenis' ? JENIS_SAH[aktif.jenis.key] : null;
+                    if (!teks || (sah && !sah.includes(teks))) {
+                        masalah.push(`${lokasi}: kolom ${k.nama} kosong atau tidak dikenal ("${v ?? ''}")`);
+                        return;
+                    }
+                    baris[k.nama] = teks;
+                } else {
+                    const n = bacaAngka(v);
+                    if (Number.isNaN(n)) {
+                        masalah.push(`${lokasi}: kolom ${k.nama} bukan angka ("${v}")`);
+                        return;
+                    }
+                    baris[k.nama] = n === null ? (KOLOM_BOLEH_KOSONG.has(k.nama) ? null : 0) : n;
                 }
             }
-            if (!ws) ws = wb.Sheets[wb.SheetNames[0]];
-
-            const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
-            dodData = parseDOD(rows);
-
-            // Build preview
-            const container = document.getElementById('dod-preview-sections');
-            container.innerHTML = '';
-
-            const sections = [
-                { key: 'keuangan', label: 'Penghimpunan & Operasional', chk: 'chk-keuangan',
-                  cols: ['Bulan', 'Penghimpunan', 'Operasional'] },
-                { key: 'struktur_biaya', label: 'Struktur Biaya Operasional', chk: 'chk-struktur',
-                  cols: ['Bulan', 'Beban Pegawai', 'Pengembangan', 'Perjalanan Dinas', 'Op. Kantor', 'Habis Pakai', 'Cetak', 'Admin', 'Pajak', 'BBM & Tol', 'Pengiriman', 'Pengadaan Aset', 'Perbaikan'] },
-                { key: 'acr_zakat', label: 'ACR Zakat', chk: 'chk-acr',
-                  cols: ['Bulan', 'Penghimpunan', 'Penyaluran'] },
-                { key: 'acr_umum', label: 'ACR Umum (ZIS)', chk: 'chk-acr',
-                  cols: ['Bulan', 'Penghimpunan', 'Penyaluran'] },
-                { key: 'sdm', label: 'SDM', chk: 'chk-sdm',
-                  cols: ['Bulan', 'Amil', 'Sobat Zakat', 'Magang'] },
-                { key: 'kpi', label: 'Capaian KPI', chk: 'chk-kpi',
-                  cols: ['Bulan', 'Band 0', 'Band 1-69', 'Band 70-89', 'Band 90-99', 'Band 100'] },
-            ];
-
-            let totalRows = 0;
-            sections.forEach(sec => {
-                const data = dodData[sec.key];
-                if (!data || data.length === 0) return;
-                if (!document.getElementById(sec.chk).checked) return;
-
-                totalRows += data.length;
-
-                const div = document.createElement('div');
-                div.className = 'preview-section';
-                let html = `<h5>${sec.label} (${data.length} baris)</h5>`;
-                html += '<div class="table-scroll"><table><thead><tr>';
-                sec.cols.forEach(c => html += `<th>${c}</th>`);
-                html += '</tr></thead><tbody>';
-                data.forEach(row => {
-                    html += '<tr>';
-                    html += `<td>${BULAN_NAMA[row.bulan] || row.bulan}</td>`;
-                    Object.keys(row).filter(k => k !== 'bulan' && k !== 'tahun').forEach(k => {
-                        html += `<td>${fmtNum(row[k])}</td>`;
-                    });
-                    html += '</tr>';
-                });
-                html += '</tbody></table></div>';
-                div.innerHTML = html;
-                container.appendChild(div);
-            });
-
-            document.getElementById('preview-dod').style.display = '';
-            showToast(`${totalRows} baris data DOD terdeteksi`, 'info');
-        } catch (err) {
-            showToast('Gagal membaca file: ' + err.message, 'error');
-        }
-    };
-    reader.readAsArrayBuffer(file);
-}
-
-function parseDOD(rows) {
-    const result = {
-        keuangan: [],
-        struktur_biaya: [],
-        rkat: [],
-        rasio_perwakilan_semua: [],
-        rasio_perwakilan_infak: [],
-        dana_amil: [],
-        acr_zakat: [],
-        acr_umum: [],
-        sdm: [],
-        kpi: []
-    };
-
-    const bulanLookup = {
-        'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'Mei': 5,
-        'Jun': 6, 'Juni': 6, 'Jul': 7, 'Juli': 7, 'Ags': 8, 'Agustus': 8,
-        'Sep': 9, 'September': 9, 'Okt': 10, 'Oktober': 10,
-        'Nov': 11, 'November': 11, 'Des': 12, 'Desember': 12,
-        'Januari': 1, 'Februari': 2, 'Maret': 3, 'April': 4
-    };
-
-    // Find sections by scanning first column
-    let sectionMap = {};
-    for (let i = 0; i < rows.length; i++) {
-        const cell = rows[i] && rows[i][0] ? String(rows[i][0]).trim() : '';
-        if (cell.startsWith('PENGHIMPUNAN BULANAN')) sectionMap.keuangan_php = i;
-        if (cell.startsWith('OPERASIONAL BULANAN')) sectionMap.keuangan_ops = i;
-        if (cell.startsWith('RKAT PENGELUARAN')) sectionMap.rkat = i;
-        if (cell.startsWith('Struktur biaya')) sectionMap.struktur = i;
-        if (cell.startsWith('Rasio operasional perwakilan berdasar seluruh')) sectionMap.rasio_semua = i;
-        if (cell.startsWith('Rasio operasional perwakilan berdasar infak')) sectionMap.rasio_infak = i;
-        if (cell.startsWith('Summary dana amil')) sectionMap.dana_amil = i;
-        if (cell === 'RASIO ACR ZAKAT') sectionMap.acr_zakat = i;
-        if (cell === 'RASIO ACR') sectionMap.acr_umum = i;
-        if (cell === 'SUMBER DAYA MANUSIA') sectionMap.sdm = i;
-        if (cell === 'CAPAIAN KINERJA (KPI)') sectionMap.kpi = i;
-    }
-
-    // Parse penghimpunan + operasional
-    if (sectionMap.keuangan_php !== undefined && sectionMap.keuangan_ops !== undefined) {
-        const phpRows = extractMonthlyRows(rows, sectionMap.keuangan_php + 2, bulanLookup);
-        const opsRows = extractMonthlyRows(rows, sectionMap.keuangan_ops + 1, bulanLookup);
-        phpRows.forEach(p => {
-            const o = opsRows.find(x => x.bulan === p.bulan);
-            result.keuangan.push({
-                bulan: p.bulan,
-                tahun: 2026,
-                penghimpunan: p.value,
-                operasional: o ? o.value : 0
-            });
+            hasil[aktif.jenis.key].push(baris);
         });
-    }
-
-    // Parse struktur biaya
-    if (sectionMap.struktur !== undefined) {
-        const headerRow = rows[sectionMap.struktur + 1];
-        const kategoriCols = [];
-        if (headerRow) {
-            for (let c = 1; c < headerRow.length; c++) {
-                if (headerRow[c]) kategoriCols.push({ idx: c, name: String(headerRow[c]).trim() });
-            }
-        }
-        for (let i = sectionMap.struktur + 2; i < sectionMap.struktur + 14; i++) {
-            const row = rows[i];
-            if (!row) continue;
-            const bulanStr = row[0] ? String(row[0]).trim() : '';
-            const bulan = bulanLookup[bulanStr];
-            if (!bulan) continue;
-            const entry = { bulan, tahun: 2026 };
-            kategoriCols.forEach(col => {
-                entry[col.name] = row[col.idx] || 0;
-            });
-            result.struktur_biaya.push(entry);
-        }
-    }
-
-    // Parse ACR Zakat
-    if (sectionMap.acr_zakat !== undefined) {
-        for (let i = sectionMap.acr_zakat + 2; i < sectionMap.acr_zakat + 15; i++) {
-            const row = rows[i];
-            if (!row) continue;
-            const bulanStr = row[0] ? String(row[0]).trim() : '';
-            const bulan = bulanLookup[bulanStr];
-            if (!bulan) continue;
-            if (row[1] === null && row[2] === null) continue;
-            result.acr_zakat.push({ bulan, tahun: 2026, penghimpunan: row[1] || 0, penyaluran: row[2] || 0 });
-        }
-    }
-
-    // Parse ACR Umum
-    if (sectionMap.acr_umum !== undefined) {
-        for (let i = sectionMap.acr_umum + 2; i < sectionMap.acr_umum + 15; i++) {
-            const row = rows[i];
-            if (!row) continue;
-            const bulanStr = row[0] ? String(row[0]).trim() : '';
-            const bulan = bulanLookup[bulanStr];
-            if (!bulan) continue;
-            if (row[1] === null && row[2] === null) continue;
-            result.acr_umum.push({ bulan, tahun: 2026, penghimpunan: row[1] || 0, penyaluran: row[2] || 0 });
-        }
-    }
-
-    // Parse SDM
-    if (sectionMap.sdm !== undefined) {
-        for (let i = sectionMap.sdm + 2; i < sectionMap.sdm + 15; i++) {
-            const row = rows[i];
-            if (!row) continue;
-            const bulanStr = row[0] ? String(row[0]).trim() : '';
-            const bulan = bulanLookup[bulanStr];
-            if (!bulan) continue;
-            if (row[1] === null) continue;
-            result.sdm.push({ bulan, tahun: 2026, amil: row[1] || 0, sobat_zakat: row[2] || 0, magang: row[3] || 0 });
-        }
-    }
-
-    // Parse KPI
-    if (sectionMap.kpi !== undefined) {
-        for (let i = sectionMap.kpi + 2; i < sectionMap.kpi + 14; i++) {
-            const row = rows[i];
-            if (!row) continue;
-            const bulanStr = row[0] ? String(row[0]).trim() : '';
-            const bulan = bulanLookup[bulanStr];
-            if (!bulan) continue;
-            if (row[1] === null && row[2] === null) continue;
-            result.kpi.push({
-                bulan, tahun: 2026,
-                band_0: row[1] || 0, band_1_69: row[2] || 0,
-                band_70_89: row[3] || 0, band_90_99: row[4] || 0, band_100: row[5] || 0
-            });
-        }
-    }
-
-    return result;
+    });
+    return { hasil, masalah };
 }
 
-function extractMonthlyRows(rows, startRow, bulanLookup) {
-    const result = [];
-    for (let i = startRow; i < startRow + 13; i++) {
-        const row = rows[i];
-        if (!row) continue;
-        const bulanStr = row[0] ? String(row[0]).trim() : '';
-        const bulan = bulanLookup[bulanStr];
-        if (!bulan) continue;
-        if (row[1] === null || row[1] === undefined) continue;
-        result.push({ bulan, value: Number(row[1]) || 0 });
+// ── Bagian yang menyentuh halaman ─────────────────────────────
+
+async function siapkanUploadDOD() {
+    const res = await fetch('/admin/api/kelola/jenis?departemen=DOD');
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    dodJenis = data.items;
+    document.getElementById('dod-cek-jenis').innerHTML = dodJenis.map(j =>
+        `<label class="check-label"><input type="checkbox" id="cek-dod-${j.key}" checked onchange="if (dodData) renderPreviewDOD()"> ${escapeHtml(j.label)}</label>`
+    ).join('');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    siapkanUploadDOD().catch(err => showToast('Gagal memuat daftar data DOD: ' + err.message, 'error'));
+});
+
+function dicentangDOD(key) {
+    const el = document.getElementById(`cek-dod-${key}`);
+    return el ? el.checked : false;
+}
+
+async function previewDOD(input) {
+    const file = input.files[0];
+    if (!file) return;
+    try {
+        if (!dodJenis.length) await siapkanUploadDOD();
+        const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        const { hasil, masalah } = bacaWorkbookDOD(wb, dodJenis);
+        dodData = hasil;
+        dodFileName = file.name;
+
+        let ada = {};
+        const res = await fetch('/admin/api/kelola/periode-ada?departemen=DOD');
+        const data = await res.json();
+        if (res.ok && data.ok) ada = data.items;
+        dodCek = { ada, masalah };
+        renderPreviewDOD();
+    } catch (err) {
+        showToast('Gagal membaca file: ' + err.message, 'error');
     }
-    return result;
+}
+
+function renderPreviewDOD() {
+    const { ada, masalah } = dodCek;
+    const ringkas = [];
+    const rincian = [];
+    let total = 0;
+
+    dodJenis.forEach(j => {
+        const rows = dodData[j.key] || [];
+        if (!rows.length) {
+            ringkas.push(`<tr><td>${escapeHtml(j.label)}</td><td><span class="badge badge-abu">Tidak ada di file</span></td><td class="num">-</td><td>-</td></tr>`);
+            return;
+        }
+        if (!dicentangDOD(j.key)) {
+            ringkas.push(`<tr><td>${escapeHtml(j.label)}</td><td><span class="badge badge-abu">Dilewati (tidak dicentang)</span></td><td class="num">${fmtNum(rows.length)}</td><td>-</td></tr>`);
+            return;
+        }
+        total += rows.length;
+        const sudahAda = new Set(ada[j.key] || []);
+        const periode = [...new Set(rows.map(r => `${r.tahun}-${r.bulan}`))]
+            .sort((a, b) => { const [ta, ba] = a.split('-').map(Number); const [tb, bb] = b.split('-').map(Number); return ta - tb || ba - bb; });
+        const chip = periode.map(p => {
+            const [t, b] = p.split('-').map(Number);
+            const timpa = sudahAda.has(p);
+            return `<span class="badge ${timpa ? 'badge-timpa' : 'badge-baru'}">${BULAN_NAMA[b]} ${t} · ${timpa ? 'Menimpa' : 'Baru'}</span>`;
+        }).join(' ');
+        ringkas.push(`<tr><td>${escapeHtml(j.label)}</td><td><span class="badge badge-simpan">Akan disimpan</span></td><td class="num">${fmtNum(rows.length)}</td><td class="periode-chip">${chip}</td></tr>`);
+
+        const kepala = ['Tahun', 'Bulan', ...j.kolom.map(k => k.label)];
+        rincian.push(`<div class="preview-section">
+            <h5>${escapeHtml(j.label)} (${rows.length} baris)</h5>
+            <div class="table-scroll"><table>
+                <thead><tr>${kepala.map(k => `<th>${escapeHtml(k)}</th>`).join('')}</tr></thead>
+                <tbody>${rows.map(r => `<tr><td>${r.tahun}</td><td>${BULAN_NAMA[r.bulan]}</td>${j.kolom.map(k => `<td>${tampilNilai(r[k.nama])}</td>`).join('')}</tr>`).join('')}</tbody>
+            </table></div>
+        </div>`);
+    });
+
+    let html = '';
+    if (masalah.length) {
+        html += `<div class="preview-peringatan"><strong>${masalah.length} baris tidak dibaca:</strong><ul>${masalah.slice(0, 10).map(m => `<li>${escapeHtml(m)}</li>`).join('')}</ul>${masalah.length > 10 ? `<small>dan ${masalah.length - 10} baris lainnya</small>` : ''}</div>`;
+    }
+    html += `<div class="table-scroll"><table class="riwayat-table preview-ringkas">
+        <thead><tr><th>Jenis Data</th><th>Status</th><th class="num">Baris</th><th>Periode</th></tr></thead>
+        <tbody>${ringkas.join('')}</tbody>
+    </table></div>`;
+    html += rincian.join('');
+
+    document.getElementById('dod-preview-sections').innerHTML = html;
+    document.getElementById('preview-dod').style.display = '';
+    document.getElementById('btn-simpan-dod').disabled = total === 0;
+    if (total === 0) showToast('Tidak ada data yang bisa disimpan. Cek judul kolom dan centang bagian data.', 'error');
 }
 
 function resetDOD() {
@@ -529,28 +526,40 @@ function resetDOD() {
     document.getElementById('file-dod').value = '';
     document.getElementById('dod-preview-sections').innerHTML = '';
     dodData = null;
+    dodCek = null;
 }
 
-async function submitDOD(mode) {
+async function submitDOD() {
     if (!dodData) return;
-
-    // Filter by checkboxes
     const payload = {};
-    if (document.getElementById('chk-keuangan').checked) payload.keuangan = dodData.keuangan;
-    if (document.getElementById('chk-rkat').checked) payload.rkat = dodData.rkat;
-    if (document.getElementById('chk-struktur').checked) payload.struktur_biaya = dodData.struktur_biaya;
-    if (document.getElementById('chk-rasio-perw').checked) {
-        payload.rasio_perwakilan_semua = dodData.rasio_perwakilan_semua;
-        payload.rasio_perwakilan_infak = dodData.rasio_perwakilan_infak;
-    }
-    if (document.getElementById('chk-dana-amil').checked) payload.dana_amil = dodData.dana_amil;
-    if (document.getElementById('chk-acr').checked) {
-        payload.acr_zakat = dodData.acr_zakat;
-        payload.acr_umum = dodData.acr_umum;
-    }
-    if (document.getElementById('chk-sdm').checked) payload.sdm = dodData.sdm;
-    if (document.getElementById('chk-kpi').checked) payload.kpi = dodData.kpi;
+    const tambah = (k, row) => (payload[k] = payload[k] || []).push(row);
+    let total = 0;
+    let menimpa = 0;
 
+    dodJenis.forEach(j => {
+        if (!dicentangDOD(j.key)) return;
+        const sudahAda = new Set(dodCek.ada[j.key] || []);
+        const periode = new Set();
+        dodData[j.key].forEach(r => {
+            total += 1;
+            periode.add(`${r.tahun}-${r.bulan}`);
+            // sesuaikan dengan format yang diterima /admin/api/upload-dod
+            if (j.key === 'struktur_biaya') tambah('struktur_biaya', { tahun: r.tahun, bulan: r.bulan, [r.kategori]: r.nominal });
+            else if (j.key === 'rasio_perwakilan') tambah(r.jenis === 'tidak_terikat' ? 'rasio_perwakilan_infak' : 'rasio_perwakilan_semua', r);
+            else if (j.key === 'acr') tambah(r.jenis === 'zakat' ? 'acr_zakat' : 'acr_umum', r);
+            else tambah(j.key, r);
+        });
+        periode.forEach(p => { if (sudahAda.has(p)) menimpa += 1; });
+    });
+
+    if (total === 0) {
+        showToast('Tidak ada data yang dicentang untuk disimpan.', 'error');
+        return;
+    }
+    const pesanTimpa = menimpa ? `\n\n${menimpa} periode sudah ada di database dan akan ditimpa.` : '';
+    if (!confirm(`Simpan ${total} baris ke database?${pesanTimpa}`)) return;
+
+    payload._meta = { sumber: 'excel', file: dodFileName };
     try {
         const res = await fetch('/admin/api/upload-dod', {
             method: 'POST',
@@ -568,6 +577,7 @@ async function submitDOD(mode) {
         showToast('Error: ' + err.message, 'error');
     }
 }
+
 
 // ── Manual DOD forms ──────────────────────────────────────────
 
@@ -664,5 +674,369 @@ async function submitKPI(e) {
         }
     } catch (err) {
         showToast('Error: ' + err.message, 'error');
+    }
+}
+
+
+// ── Manual DOD forms (tambahan) ───────────────────────────────
+
+async function postDODManual(payload, successMsg, form) {
+    try {
+        const res = await fetch('/admin/api/upload-dod', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const result = await res.json();
+        if (result.ok) {
+            showToast(successMsg, 'success');
+            form.reset();
+            form.tahun.value = '2026';
+        } else {
+            showToast('Gagal: ' + (result.error || 'Unknown error'), 'error');
+        }
+    } catch (err) {
+        showToast('Error: ' + err.message, 'error');
+    }
+}
+
+async function submitRKAT(e) {
+    e.preventDefault();
+    const form = e.target;
+    const bulan = Number(form.bulan.value);
+    const payload = {
+        rkat: [{
+            tahun: Number(form.tahun.value),
+            bulan: bulan,
+            pos_anggaran: form.pos_anggaran.value,
+            rencana_bulanan: Number(form.rencana_bulanan.value) || 0,
+            realisasi: Number(form.realisasi.value) || 0
+        }]
+    };
+    await postDODManual(payload, `Data RKAT ${form.pos_anggaran.value} bulan ${BULAN_NAMA[bulan]} berhasil disimpan!`, form);
+}
+
+async function submitACR(e) {
+    e.preventDefault();
+    const form = e.target;
+    const bulan = Number(form.bulan.value);
+    const jenis = form.jenis.value; // 'zakat' | 'umum'
+    const payload = {};
+    payload['acr_' + jenis] = [{
+        tahun: Number(form.tahun.value),
+        bulan: bulan,
+        penghimpunan: Number(form.penghimpunan.value) || 0,
+        penyaluran: Number(form.penyaluran.value) || 0
+    }];
+    await postDODManual(payload, `Data ACR ${jenis} bulan ${BULAN_NAMA[bulan]} berhasil disimpan!`, form);
+}
+
+async function submitStrukturBiaya(e) {
+    e.preventDefault();
+    const form = e.target;
+    const bulan = Number(form.bulan.value);
+    const row = {
+        tahun: Number(form.tahun.value),
+        bulan: bulan
+    };
+    // backend membaca key selain tahun/bulan sebagai nama kategori
+    row[form.kategori.value] = Number(form.nominal.value) || 0;
+    const payload = { struktur_biaya: [row] };
+    await postDODManual(payload, `Data ${form.kategori.value} bulan ${BULAN_NAMA[bulan]} berhasil disimpan!`, form);
+}
+
+async function submitRasioPerwakilan(e) {
+    e.preventDefault();
+    const form = e.target;
+    const bulan = Number(form.bulan.value);
+    const key = form.jenis.value === 'semua_dana'
+        ? 'rasio_perwakilan_semua'
+        : 'rasio_perwakilan_infak';
+    const payload = {};
+    payload[key] = [{
+        tahun: Number(form.tahun.value),
+        bulan: bulan,
+        perwakilan: form.perwakilan.value,
+        penghimpunan: Number(form.penghimpunan.value) || 0,
+        operasional: Number(form.operasional.value) || 0
+    }];
+    await postDODManual(payload, `Rasio ${form.perwakilan.value} bulan ${BULAN_NAMA[bulan]} berhasil disimpan!`, form);
+}
+
+async function submitDanaAmil(e) {
+    e.preventDefault();
+    const form = e.target;
+    const bulan = Number(form.bulan.value);
+    const payload = {
+        dana_amil: [{
+            tahun: Number(form.tahun.value),
+            bulan: bulan,
+            perwakilan: form.perwakilan.value,
+            php_hak_amil: Number(form.php_hak_amil.value) || 0,
+        }]
+    };
+    await postDODManual(payload, `Dana amil ${form.perwakilan.value} bulan ${BULAN_NAMA[bulan]} berhasil disimpan!`, form);
+}
+
+async function submitERSosmed(e) {
+    e.preventDefault();
+    const form = e.target;
+    const bulan = Number(form.bulan.value);
+    const payload = {
+        er_sosmed: [{
+            tahun: Number(form.tahun.value),
+            bulan: bulan,
+            target_er: Number(form.target_er.value) || 0,
+            realisasi_er: Number(form.realisasi_er.value) || 0
+        }]
+    };
+    await postDODManual(payload, `Data ER Sosmed bulan ${BULAN_NAMA[bulan]} berhasil disimpan!`, form);
+}
+
+async function submitSOP(e) {
+    e.preventDefault();
+    const form = e.target;
+    const payload = {
+        sop_library: [{
+            tahun: Number(form.tahun.value),
+            departemen: form.departemen.value,
+            jumlah: Number(form.jumlah.value) || 0
+        }]
+    };
+    await postDODManual(payload, `Data SOP ${form.departemen.value} berhasil disimpan!`, form);
+}
+// ══════════════════════════════════════════════════════════════
+//  Sub-tab & Riwayat aktivitas
+// ══════════════════════════════════════════════════════════════
+
+function switchSubTab(dept, nama, btn) {
+    btn.parentElement.querySelectorAll('.sub-tab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll(`[data-sub="${dept}"]`).forEach(el => {
+        el.style.display = el.id === `${dept}-sub-${nama}` ? '' : 'none';
+    });
+    if (nama === 'riwayat') loadRiwayat(dept, true);
+    if (nama === 'tersimpan') initKelola(dept);
+}
+
+const LIMIT_RIWAYAT = 10;
+const offsetRiwayat = {};
+
+function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fmtWaktu(s) {
+    const d = new Date(String(s).replace(' ', 'T'));
+    if (isNaN(d)) return s;
+    const jam = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return `${d.getDate()} ${BULAN_NAMA[d.getMonth() + 1]} ${d.getFullYear()} · ${jam}`;
+}
+
+function barisRiwayat(r) {
+    const hapus = r.aksi === 'hapus';
+    const label = `${hapus ? 'Hapus' : 'Simpan'} · ${r.sumber === 'excel' ? 'Excel' : 'Manual'}`;
+    const ket = r.keterangan ? `<span class="riwayat-ket">${escapeHtml(r.keterangan)}</span>` : '';
+    return `<tr>
+        <td>${fmtWaktu(r.waktu)}</td>
+        <td>${escapeHtml(r.pengguna)}</td>
+        <td><span class="badge ${hapus ? 'badge-hapus' : 'badge-simpan'}">${label}</span></td>
+        <td>${escapeHtml(r.jenis_data)}${ket}</td>
+        <td>${escapeHtml(r.periode || '-')}</td>
+        <td class="num">${fmtNum(r.jumlah_baris)}</td>
+    </tr>`;
+}
+
+async function loadRiwayat(dept, ulang = true) {
+    const tbody = document.querySelector(`#tbl-riwayat-${dept} tbody`);
+    const btnMore = document.getElementById(`more-riwayat-${dept}`);
+    if (ulang) {
+        offsetRiwayat[dept] = 0;
+        tbody.innerHTML = '<tr><td colspan="6" class="kosong">Memuat...</td></tr>';
+    }
+    try {
+        const url = `/admin/api/riwayat?departemen=${dept.toUpperCase()}&limit=${LIMIT_RIWAYAT}&offset=${offsetRiwayat[dept]}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (ulang) tbody.innerHTML = '';
+        if (ulang && data.items.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="kosong">Belum ada aktivitas.</td></tr>';
+        }
+        tbody.insertAdjacentHTML('beforeend', data.items.map(barisRiwayat).join(''));
+        offsetRiwayat[dept] += data.items.length;
+        btnMore.style.display = data.ada_lagi ? '' : 'none';
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="kosong">Gagal memuat riwayat: ${escapeHtml(err.message)}</td></tr>`;
+        btnMore.style.display = 'none';
+    }
+}
+// ══════════════════════════════════════════════════════════════
+//  Data Tersimpan: daftar per bulan, rincian, edit, hapus
+// ══════════════════════════════════════════════════════════════
+
+const BULAN_LENGKAP = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli',
+                       'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+const LABEL_NILAI = { semua_dana: 'Seluruh Dana', tidak_terikat: 'Infak Tidak Terikat', zakat: 'Zakat', umum: 'Umum' };
+const kelolaState = {};   // per departemen: { jenis, tahun, bulanDetail, detailRows }
+
+function jenisAktif(dept) {
+    const key = document.getElementById(`kelola-jenis-${dept}`).value;
+    return kelolaState[dept].jenis.find(j => j.key === key);
+}
+
+function tampilNilai(v) {
+    if (v === null || v === undefined) return '-';
+    if (typeof v === 'number') return fmtNum(v);
+    return escapeHtml(LABEL_NILAI[v] || v);
+}
+
+async function initKelola(dept) {
+    const st = kelolaState[dept] || (kelolaState[dept] = {});
+    if (!st.jenis) {
+        try {
+            const res = await fetch(`/admin/api/kelola/jenis?departemen=${dept.toUpperCase()}`);
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            st.jenis = data.items;
+        } catch (err) {
+            showToast('Gagal memuat daftar data: ' + err.message, 'error');
+            return;
+        }
+        document.getElementById(`kelola-jenis-${dept}`).innerHTML =
+            st.jenis.map(j => `<option value="${j.key}">${escapeHtml(j.label)}</option>`).join('');
+    }
+    await loadRingkasan(dept);
+}
+
+async function loadRingkasan(dept) {
+    const st = kelolaState[dept];
+    const cfg = jenisAktif(dept);
+    const selTahun = document.getElementById(`kelola-tahun-${dept}`);
+    const tbody = document.querySelector(`#tbl-ringkasan-${dept} tbody`);
+    document.getElementById(`detail-${dept}`).style.display = 'none';
+    tbody.innerHTML = '<tr><td colspan="4" class="kosong">Memuat...</td></tr>';
+
+    const tahun = selTahun.value ? `&tahun=${selTahun.value}` : '';
+    try {
+        const res = await fetch(`/admin/api/kelola/ringkasan?departemen=${dept.toUpperCase()}&jenis=${cfg.key}${tahun}`);
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        st.tahun = data.tahun;
+        selTahun.innerHTML = data.tahun_tersedia
+            .map(t => `<option value="${t}" ${t === data.tahun ? 'selected' : ''}>${t}</option>`).join('');
+        if (data.items.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="4" class="kosong">Belum ada data ${escapeHtml(cfg.label)}.</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = data.items.map(r => `<tr>
+            <td>${BULAN_LENGKAP[r.bulan]} ${data.tahun}</td>
+            <td class="num">${fmtNum(r.jumlah)}</td>
+            <td>${fmtWaktu(r.diubah)}</td>
+            <td class="aksi">
+                <button class="btn-link" onclick="lihatDetail('${dept}', ${r.bulan})">Lihat</button>
+                <button class="btn-link danger" onclick="hapusBulan('${dept}', ${r.bulan}, ${r.jumlah})">Hapus</button>
+            </td>
+        </tr>`).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="4" class="kosong">Gagal memuat data: ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+async function lihatDetail(dept, bulan) {
+    const st = kelolaState[dept];
+    const cfg = jenisAktif(dept);
+    const box = document.getElementById(`detail-${dept}`);
+    const thead = document.querySelector(`#tbl-detail-${dept} thead`);
+    const tbody = document.querySelector(`#tbl-detail-${dept} tbody`);
+    const kolomSpan = cfg.kolom.length + 1;
+    st.bulanDetail = bulan;
+
+    document.getElementById(`detail-judul-${dept}`).textContent =
+        `Rincian ${cfg.label} — ${BULAN_LENGKAP[bulan]} ${st.tahun}`;
+    thead.innerHTML = `<tr>${cfg.kolom.map(k => `<th>${escapeHtml(k.label)}</th>`).join('')}<th>Aksi</th></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${kolomSpan}" class="kosong">Memuat...</td></tr>`;
+    box.style.display = '';
+
+    try {
+        const res = await fetch(`/admin/api/kelola/detail?departemen=${dept.toUpperCase()}&jenis=${cfg.key}&tahun=${st.tahun}&bulan=${bulan}`);
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        st.detailRows = data.items;
+        if (data.items.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="${kolomSpan}" class="kosong">Tidak ada data di bulan ini.</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = data.items.map(r => `<tr>
+            ${cfg.kolom.map(k => `<td class="${typeof r[k.nama] === 'number' ? 'num' : ''}">${tampilNilai(r[k.nama])}</td>`).join('')}
+            <td class="aksi">
+                <button class="btn-link" onclick="editBaris('${dept}', ${r.id})">Edit</button>
+                <button class="btn-link danger" onclick="hapusBaris('${dept}', ${r.id})">Hapus</button>
+            </td>
+        </tr>`).join('');
+        box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="${kolomSpan}" class="kosong">Gagal memuat rincian: ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+function editBaris(dept, id) {
+    const st = kelolaState[dept];
+    const cfg = jenisAktif(dept);
+    const row = (st.detailRows || []).find(r => r.id === id);
+    const form = document.getElementById(cfg.form);
+    if (!row || !form) {
+        showToast('Form untuk data ini tidak ditemukan.', 'error');
+        return;
+    }
+    form.reset();
+    // nama kolom database = name="" di form, jadi bisa diisi otomatis
+    Object.entries(row).forEach(([k, v]) => {
+        if (form.elements[k] && v !== null && v !== undefined) form.elements[k].value = v;
+    });
+
+    const btnInput = document.querySelector(`#tab-${dept} .sub-tab[data-nama="input"]`);
+    switchSubTab(dept, 'input', btnInput);
+    const kartu = form.closest('.admin-card');
+    kartu.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    kartu.classList.add('sorot');
+    setTimeout(() => kartu.classList.remove('sorot'), 2500);
+    showToast('Ubah angkanya, lalu klik Tambah / Update Data.', 'info');
+}
+
+async function hapusBulan(dept, bulan, jumlah) {
+    const st = kelolaState[dept];
+    const cfg = jenisAktif(dept);
+    const periode = `${BULAN_LENGKAP[bulan]} ${st.tahun}`;
+    if (!confirm(`Hapus ${jumlah} baris data ${cfg.label} ${periode}?\n\nData yang dihapus tidak bisa dikembalikan.`)) return;
+    await kirimHapus(dept, { jenis: cfg.key, tahun: st.tahun, bulan }, false);
+}
+
+async function hapusBaris(dept, id) {
+    const st = kelolaState[dept];
+    const cfg = jenisAktif(dept);
+    const row = (st.detailRows || []).find(r => r.id === id);
+    if (!row) return;
+    const penanda = cfg.nama.length
+        ? cfg.nama.map(k => LABEL_NILAI[row[k]] || row[k]).join(' · ')
+        : `${cfg.label} ${BULAN_LENGKAP[st.bulanDetail]}`;
+    if (!confirm(`Hapus baris "${penanda}" (${BULAN_LENGKAP[st.bulanDetail]} ${st.tahun})?\n\nData yang dihapus tidak bisa dikembalikan.`)) return;
+    await kirimHapus(dept, { jenis: cfg.key, tahun: st.tahun, bulan: st.bulanDetail, id }, true);
+}
+
+async function kirimHapus(dept, body, bukaLagi) {
+    try {
+        const res = await fetch('/admin/api/kelola/hapus', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ departemen: dept.toUpperCase(), ...body })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        showToast(`${data.terhapus} baris berhasil dihapus.`, 'success');
+        await loadRingkasan(dept);
+        if (bukaLagi) await lihatDetail(dept, body.bulan);
+    } catch (err) {
+        showToast('Gagal menghapus: ' + err.message, 'error');
     }
 }

@@ -18,6 +18,8 @@ const C = {
 };
 
 const MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agt','Sep','Okt','Nov','Des'];
+// Target penghimpunan per tahun (Rp). Tampil sebagai keterangan kecil di kartu Penghimpunan saat tanpa perbandingan.
+const TARGET_PENGHIMPUNAN = { 2026: 80000000000 };
 
 Chart.defaults.font.family = "'Inter', sans-serif";
 Chart.defaults.font.size = 12;
@@ -272,9 +274,8 @@ function switchSection(name, el) {
     document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
     document.getElementById('sec-' + name).classList.add('active');
     el.classList.add('active');
-    const titles = {keuangan:'Keuangan', perwakilan:'Perwakilan', acr:'ACR', sdm:'SDM & Kinerja'};
+    const titles = {keuangan:'Keuangan', perwakilan:'Perwakilan', acr:'Rasio Penyaluran', sdm:'SDM & Kinerja'};
     document.getElementById('page-title').textContent = titles[name] || name;
-    $('grup-banding').style.display = name === 'keuangan' ? '' : 'none';   // perbandingan hanya di tab Keuangan
     loadSection(name);
 }
 
@@ -292,7 +293,7 @@ function tampilkanPeringatan(name) {
         }
     };
     cek(state.tahun);
-    if (name === 'keuangan' && state.banding !== null) cek(state.banding);
+    if (state.banding !== null) cek(state.banding);
 
     let el = $('peringatan-data');
     if (!pesan.length) { if (el) el.remove(); return; }
@@ -402,12 +403,13 @@ async function loadKeuangan() {
     const subCapaian = capaian !== null
         ? `<div class="kpi-sub" style="color:${capaian < rasioIdeal ? '#0D9488' : '#E74C3C'}">${capaian < rasioIdeal ? 'Ideal (< 1)' : 'Di atas ideal'}</div>`
         : `<div class="kpi-sub text-muted">${tb === null ? 'Pilih tahun pembanding di filter' : `Data ${tb} belum tersedia`}</div>`;
-
+    const targetPH = TARGET_PENGHIMPUNAN[th];
+    const subTarget = targetPH ? `<div class="kpi-sub text-muted">Target ${th}: ${fmtFull(targetPH)}</div>` : '';
     $('kpi-rasio').innerHTML = `
         <div class="kpi-card">
             <div class="kpi-label">Penghimpunan ${rentang} ${th}</div>
             <div class="kpi-value small">${fmtFull(ph)}</div>
-            ${sub(pctPH, true)}
+            ${tb === null ? subTarget : sub(pctPH, true)}
         </div>
         <div class="kpi-card accent-teal">
             <div class="kpi-label">Operasional ${rentang} ${th}</div>
@@ -417,13 +419,13 @@ async function loadKeuangan() {
         <div class="kpi-card accent-yellow">
             <div class="kpi-label">RKAT ${rentang} ${th}</div>
             <div class="kpi-value small">${rkat.length ? fmtFull(rkatTotal) : '-'}</div>
-            ${sub(pctRk, null)}
+            ${sub(pctRk, true)}
         </div>
         <div class="kpi-card accent-orange">
             <div class="kpi-label">Realisasi Pengeluaran ${rentang} ${th}</div>
             <div class="kpi-value small">${rkat.length ? fmtFull(realTotal) : '-'}</div>
             ${pctRkat === null ? '' : `<div class="kpi-sub text-muted">Terpakai ${fmtPct(pctRkat)} dari RKAT</div>`}
-            ${sub(pctRe, null)}
+            ${sub(pctRe, false)}
         </div>
         <div class="kpi-card accent-yellow">
             <div class="kpi-label">Target Rasio Operasional</div>
@@ -449,7 +451,7 @@ async function loadKeuangan() {
     $('title-rasio-bulanan').textContent =
         `Penghimpunan vs Operasional per Bulan (${rentang} ${th}${tb !== null ? ` vs ${tb}` : ''})`;
     $('hint-banding').textContent = tb === null ? '' : (bandingAda
-        ? `Garis putus-putus = ${tb}.` + (rasioB.ada_dummy ? ` Data ${tb} masih dummy (bukan data asli).` : '')
+        ? (rasioB.ada_dummy ? `Data ${tb} masih dummy (bukan data asli).` : '')
         : `Data ${tb} untuk periode ini belum tersedia.`);
 
     // hanya bulan yang ada datanya (di tahun utama atau tahun pembanding)
@@ -472,8 +474,7 @@ async function loadKeuangan() {
     if (bandingAda) {
         datasetsLine.push(
             { label: `Penghimpunan ${tb}`, data: seri(rasioB, 'penghimpunan'), borderColor: C.blueLight, backgroundColor: C.blueLight, pointBackgroundColor: C.blueLight, ...gayaBanding },
-            { label: `Operasional ${tb}`, data: seri(rasioB, 'operasional'), borderColor: C.yellow, backgroundColor: C.yellow, pointBackgroundColor: C.yellow, ...gayaBanding },
-        );
+            { label: `Operasional ${tb}`, data: seri(rasioB, 'operasional'), borderColor: '#D35400', backgroundColor: '#D35400', pointBackgroundColor: '#D35400', ...gayaBanding },        );
     }
 
     destroyChart('chart-rasio-bulanan');
@@ -575,16 +576,36 @@ async function loadKeuangan() {
 const namaPw = n => /^(jakarta|dkj)$/i.test(String(n).trim()) ? 'Jakarta' : n;
 const BATAS_RASIO = 10; // <= 10% hijau, > 10% merah
 
+// ── PERBANDINGAN ANTAR TAHUN UNTUK TAB SELAIN KEUANGAN ────────────────
+// Selisih persen a terhadap b (null kalau salah satunya tidak ada)
+const pctBeda = (a, b) => (a != null && b) ? ((a - b) / b * 100) : null;
+
+// Baris kecil "▲ 11,11% vs 2025" di bawah angka KPI.
+// naikBagus: true = naik itu baik (hijau), false = naik itu buruk (merah), null = netral.
+// satuan: '%' untuk selisih persen, ' poin' untuk selisih angka yang sudah berupa persen (mis. rasio).
+function subVs(p, naikBagus, satuan = '%') {
+    const tb = state.banding;
+    if (tb === null) return '';
+    if (p === null) return `<div class="kpi-sub text-muted">Data ${tb} belum tersedia</div>`;
+    const sama = Math.abs(p) < 0.005;          // tampil 0,00 → tidak naik dan tidak turun
+    const naik = p >= 0;
+    const kelas = (naikBagus === null || sama) ? 'text-muted' : (naik === naikBagus ? 'up' : 'down');
+    const simbol = sama ? '▬' : (naik ? '▲' : '▼');
+    return `<div class="kpi-sub ${kelas}">${simbol} ${fmtDec(Math.abs(p))}${satuan} vs ${tb}</div>`;
+}
+
 async function loadPerwakilan(jenis, btn) {
     if (btn) {
         btn.parentElement.querySelectorAll('.toggle-btn').forEach(b=>b.classList.remove('active'));
         btn.classList.add('active');
     }
     if (jenis) state.jenisPerwakilan = jenis;
+    const tb = state.banding;
 
-    let raw;
+    let raw, rawB = [];
     try {
         raw = await getData('/api/rasio-perwakilan', state.tahun, `&jenis=${state.jenisPerwakilan}`);
+        if (tb !== null) rawB = await getData('/api/rasio-perwakilan', tb, `&jenis=${state.jenisPerwakilan}`).catch(() => []);
     } catch (e) {
         console.error(e);
         raw = [];
@@ -599,22 +620,47 @@ async function loadPerwakilan(jenis, btn) {
     // paling efisien (rasio terendah) di atas
     const data = raw.map(d => ({ ...d, rasio: Number(d.rasio) })).sort((a, b) => a.rasio - b.rasio);
     const warna = r => r <= BATAS_RASIO ? C.teal : C.red;
+    const rasioB = {};
+    rawB.forEach(d => { rasioB[namaPw(d.perwakilan)] = Number(d.rasio); });
+
+    const datasets = [{
+        label: tb === null ? 'Rasio Operasional' : `Rasio Operasional ${state.tahun}`,
+        data: data.map(d => d.rasio),
+        backgroundColor: data.map(d => warna(d.rasio)),
+        borderRadius: 6,
+    }];
+    if (tb !== null) {
+        datasets.push({
+            label: `Rasio Operasional ${tb}`,
+            data: data.map(d => rasioB[namaPw(d.perwakilan)] ?? null),
+            backgroundColor: C.gray,
+            borderRadius: 6,
+        });
+    }
+
+    // mode perbandingan: legenda manual karena batang tahun utama berwarna hijau/merah per perwakilan
+    const legend = tb === null ? { display: false } : {
+        position: 'top',
+        labels: {
+            generateLabels: chart => [
+                { text: `${state.tahun} (hijau = efisien, merah = tidak efisien)`, fillStyle: C.teal, strokeStyle: C.teal, pointStyle: 'circle', hidden: !chart.isDatasetVisible(0), datasetIndex: 0 },
+                { text: rawB.length ? String(tb) : `${tb} (data belum tersedia)`, fillStyle: C.gray, strokeStyle: C.gray, pointStyle: 'circle', hidden: !chart.isDatasetVisible(1), datasetIndex: 1 },
+            ],
+        },
+    };
 
     charts['chart-perwakilan'] = new Chart($('chart-perwakilan'), {
         type: 'bar',
-        data: {
-            labels: data.map(d => namaPw(d.perwakilan)),
-            datasets: [{ label: 'Rasio Operasional (%)', data: data.map(d => d.rasio), backgroundColor: data.map(d => warna(d.rasio)), borderRadius: 6 }]
-        },
+        data: { labels: data.map(d => namaPw(d.perwakilan)), datasets },
         plugins: [barValueLabels],
         options: {
             indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: { display: false },
-                tooltip: { callbacks: { label: ctx => `Rasio Operasional: ${fmtPct(ctx.parsed.x)}` } },
-                barValueLabels: { formatter: v => fmtPct(v) },
+                legend,
+                tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtPct(ctx.parsed.x)}` } },
+                barValueLabels: { fontSize: tb === null ? 11 : 10, formatter: v => fmtPct(v) },
             },
             scales: { x: { beginAtZero: true, grace: '15%' } },
         },
@@ -622,9 +668,12 @@ async function loadPerwakilan(jenis, btn) {
 }
 
 async function loadDanaAmil() {
-    let rows;
+    const th = state.tahun;
+    const tb = state.banding;
+    let rows, rowsB = [];
     try {
         rows = await getData('/api/dana-amil');
+        if (tb !== null) rowsB = await getData('/api/dana-amil', tb).catch(() => []);
     } catch (e) {
         console.error(e);
         rows = [];
@@ -642,15 +691,28 @@ async function loadDanaAmil() {
     // batang terkecil di atas: urut PHP Hak Amil dari yang terkecil
     rows.sort((a, b) => Number(a.php_hak_amil) - Number(b.php_hak_amil));
 
+    // data tahun pembanding dicocokkan per perwakilan
+    const byPw = {};
+    rowsB.forEach(r => { byPw[namaPw(r.perwakilan)] = r; });
+    const nilaiB = (r, kolom) => {
+        const b = byPw[namaPw(r.perwakilan)];
+        return b ? Number(b[kolom]) : null;
+    };
+
+    const datasets = [
+        { label: tb === null ? 'PHP Hak Amil' : `PHP Hak Amil ${th}`, data: rows.map(r => Number(r.php_hak_amil)), backgroundColor: C.blue, borderRadius: 4 },
+        { label: tb === null ? 'Penyaluran Hak Amil' : `Penyaluran Hak Amil ${th}`, data: rows.map(r => Number(r.penyaluran_hak_amil)), backgroundColor: C.yellow, borderRadius: 4 },
+    ];
+    if (tb !== null) {
+        datasets.push(
+            { label: `PHP Hak Amil ${tb}`, data: rows.map(r => nilaiB(r, 'php_hak_amil')), backgroundColor: C.bluePale, borderRadius: 4 },
+            { label: `Penyaluran Hak Amil ${tb}`, data: rows.map(r => nilaiB(r, 'penyaluran_hak_amil')), backgroundColor: '#FBE0A8', borderRadius: 4 },
+        );
+    }
+
     charts['chart-dana-amil'] = new Chart($('chart-dana-amil'), {
         type: 'bar',
-        data: {
-            labels: rows.map(r => namaPw(r.perwakilan)),
-            datasets: [
-                { label: 'PHP Hak Amil', data: rows.map(r => Number(r.php_hak_amil)), backgroundColor: C.blue, borderRadius: 4 },
-                { label: 'Penyaluran Hak Amil', data: rows.map(r => Number(r.penyaluran_hak_amil)), backgroundColor: C.yellow, borderRadius: 4 },
-            ]
-        },
+        data: { labels: rows.map(r => namaPw(r.perwakilan)), datasets },
         plugins: [barValueLabels],
         options: {
             indexAxis: 'y',
@@ -659,7 +721,7 @@ async function loadDanaAmil() {
             plugins: {
                 legend: { position: 'top' },
                 tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtFull(ctx.parsed.x)}` } },
-                barValueLabels: { fontSize: 10 },
+                barValueLabels: { fontSize: tb === null ? 10 : 8 },
             },
             scales: {
                 x: { beginAtZero: true, grace: '15%', ticks: { callback: v => fmtAxis(v) } },
@@ -668,7 +730,7 @@ async function loadDanaAmil() {
         },
     });
 
-    // ── Tabel summary (format slide Canva) ──
+    // ── Tabel summary (format slide Canva) — selalu tahun utama ──
     const totPHP = sum(rows, 'php_hak_amil');
     const totPeny = sum(rows, 'penyaluran_hak_amil');
     const warnaSaldo = v => v < 0 ? ' style="color:#E74C3C"' : '';
@@ -690,6 +752,11 @@ async function loadDanaAmil() {
 // ══════════════════════════════════════════════════════════════════════
 const NAMA_JENIS_ACR = { zakat: 'Zakat', umum: 'Keseluruhan' };   // untuk kartu KPI
 const JUDUL_ACR = { zakat: 'Zakat', umum: 'Umum' };               // untuk judul grafik
+const NAMA_RASIO_ACR = { zakat: 'Rasio DCR', umum: 'Net Rasio ACR' };   // judul kartu & grafik
+const KETERANGAN_ACR = {
+    zakat: 'Rasio DCR menunjukkan penyaluran zakat terhadap penghimpunan zakat.',
+    umum:  'Net Rasio ACR menunjukkan penyaluran keseluruhan (di luar operasional) terhadap penghimpunan.',
+};
 
 // Kriteria efektivitas ACR (dari LMI), dicek dari batas bawah
 function statusACR(r) {
@@ -704,66 +771,101 @@ async function loadACR(jenis) {
     state.jenisACR = jenis;
     // tombol yang menyala selalu mengikuti jenis yang sedang tampil
     document.querySelectorAll('#sec-acr .toggle-btn').forEach(b => b.classList.toggle('active', b.dataset.jenis === jenis));
-    $('title-acr').textContent = `Rasio ACR ${JUDUL_ACR[jenis] || jenis}`;
+    $('title-acr').textContent = NAMA_RASIO_ACR[jenis] || jenis;
+    $('hint-acr').textContent = KETERANGAN_ACR[jenis] || '';
+    const tb = state.banding;
 
-    let data;
+    let data, dataB = [];
     try {
         data = await getData('/api/rasio-acr', state.tahun, `&jenis=${jenis}`);
+        if (tb !== null) dataB = await getData('/api/rasio-acr', tb, `&jenis=${jenis}`).catch(() => []);
     } catch (e) {
         console.error(e);
         data = [];
     }
     const monthly = data.slice().sort((a, b) => a.bulan - b.bulan);
+    const monthlyB = dataB.slice().sort((a, b) => a.bulan - b.bulan);
     destroyChart('chart-acr');
     if (monthly.length === 0) {
-        const pesan = `Data ACR ${state.tahun} (${labelRentang()}) belum tersedia`;
+        const pesan = `Data ${NAMA_RASIO_ACR[jenis] || 'rasio'} ${state.tahun} (${labelRentang()}) belum tersedia`;
         $('kpi-acr').innerHTML = `<div class="empty-state">${pesan}</div>`;
         setEmpty('chart-acr', true, pesan);
         return;
     }
     setEmpty('chart-acr', false);
 
+    const bandingAda = tb !== null && monthlyB.length > 0;
     const labels = monthly.map(d => MONTHS[d.bulan - 1]);
     const nama = NAMA_JENIS_ACR[jenis] || jenis;
+    const jumlah = (arr, kolom) => arr.reduce((s, d) => s + Number(d[kolom]), 0);
 
     // total kumulatif = jumlah semua bulan pada rentang yang dipilih
-    const totalPH = monthly.reduce((s, d) => s + Number(d.penghimpunan), 0);
-    const totalPS = monthly.reduce((s, d) => s + Number(d.penyaluran), 0);
+    const totalPH = jumlah(monthly, 'penghimpunan');
+    const totalPS = jumlah(monthly, 'penyaluran');
     const cumRasio = totalPH ? totalPS / totalPH * 100 : 0;
     const periode = labels.length > 1
         ? `${labels[0]}–${labels[labels.length - 1]} ${monthly[0].tahun}`
         : `${labels[0]} ${monthly[0].tahun}`;
     const st = statusACR(cumRasio);
 
+    // perbandingan dengan tahun pembanding (rentang bulan yang sama)
+    const phB = bandingAda ? jumlah(monthlyB, 'penghimpunan') : null;
+    const psB = bandingAda ? jumlah(monthlyB, 'penyaluran') : null;
+    const rasioB = bandingAda && phB ? psB / phB * 100 : null;
+    const subPH = subVs(bandingAda ? pctBeda(totalPH, phB) : null, true);
+    const subPS = subVs(bandingAda ? pctBeda(totalPS, psB) : null, true);
+    const subRasio = subVs(rasioB !== null ? cumRasio - rasioB : null, true, ' poin');
+
     $('kpi-acr').innerHTML = `
         <div class="kpi-card">
             <div class="kpi-label">Total Penghimpunan ${nama}</div>
             <div class="kpi-value small">${fmtFull(totalPH)}</div>
             <div class="kpi-sub text-muted">${periode}</div>
+            ${subPH}
         </div>
         <div class="kpi-card accent-teal">
             <div class="kpi-label">Total Penyaluran ${nama}</div>
             <div class="kpi-value small">${fmtFull(totalPS)}</div>
             <div class="kpi-sub text-muted">${periode}</div>
+            ${subPS}
         </div>
         <div class="kpi-card ${st.kelas}">
-            <div class="kpi-label">Rasio ACR ${nama}</div>
+            <div class="kpi-label">${NAMA_RASIO_ACR[jenis] || jenis}</div>
             <div class="kpi-value">${fmtPct(cumRasio)}</div>
             <div class="kpi-sub" style="color:${st.warna}; font-weight:600">${st.teks}</div>
+            ${subRasio}
         </div>
     `;
 
+    // hanya bulan yang ada datanya (di tahun utama atau tahun pembanding)
+    const bulanRange = [];
+    for (let b = state.dari; b <= state.sampai; b++) {
+        if (monthly.some(d => d.bulan === b) || (bandingAda && monthlyB.some(d => d.bulan === b))) bulanRange.push(b);
+    }
+    const seri = (arr, kolom) => bulanRange.map(b => {
+        const r = arr.find(x => x.bulan === b);
+        return r ? Number(r[kolom]) : null;
+    });
+    const gaya = { borderWidth: 3, cubicInterpolationMode: 'monotone', pointRadius: 5 };
+    const gayaBanding = { borderWidth: 2, borderDash: [6, 4], cubicInterpolationMode: 'monotone', pointRadius: 3 };
+    const sufiks = t => tb !== null ? ` ${t}` : '';
+
     // Penghimpunan vs Penyaluran: line chart
+    const datasets = [
+        { label: 'Penghimpunan' + sufiks(state.tahun), data: seri(monthly, 'penghimpunan'), borderColor: C.blue,   backgroundColor: C.blue,   pointBackgroundColor: C.blue,   ...gaya },
+        { label: 'Penyaluran' + sufiks(state.tahun),   data: seri(monthly, 'penyaluran'),   borderColor: C.orange, backgroundColor: C.orange, pointBackgroundColor: C.orange, ...gaya },
+    ];
+    if (bandingAda) {
+        datasets.push(
+            { label: `Penghimpunan ${tb}`, data: seri(monthlyB, 'penghimpunan'), borderColor: C.blueLight, backgroundColor: C.blueLight, pointBackgroundColor: C.blueLight, ...gayaBanding },
+            { label: `Penyaluran ${tb}`,   data: seri(monthlyB, 'penyaluran'),   borderColor: '#D35400',   backgroundColor: '#D35400',   pointBackgroundColor: '#D35400',   ...gayaBanding },
+        );
+    }
+
     charts['chart-acr'] = new Chart($('chart-acr'), {
         type: 'line',
-        data: {
-            labels,
-            datasets: [
-                { label: 'Penghimpunan', data: monthly.map(d => Number(d.penghimpunan)), borderColor: C.blue,   backgroundColor: C.blue,   pointBackgroundColor: C.blue,   borderWidth: 3, cubicInterpolationMode: 'monotone', pointRadius: 5 },
-                { label: 'Penyaluran',   data: monthly.map(d => Number(d.penyaluran)),   borderColor: C.orange, backgroundColor: C.orange, pointBackgroundColor: C.orange, borderWidth: 3, cubicInterpolationMode: 'monotone', pointRadius: 5 },
-            ]
-        },
-        plugins: [lineValueLabels],
+        data: { labels: bulanRange.map(b => MONTHS[b - 1]), datasets },
+        plugins: bandingAda ? [] : [lineValueLabels],     // mode perbandingan: nilai lewat tooltip saja
         options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -792,17 +894,21 @@ function hitungBand(k) {
 
 async function loadSDM() {
     const th = state.tahun;
+    const tb = state.banding;
     const rentang = `${labelRentang()} ${th}`;
-    const [sdm, kpi, er] = await Promise.all([
-        getData('/api/sdm').catch(() => []),
-        getData('/api/capaian-kpi').catch(() => []),
-        getData('/api/er-sosmed').catch(() => []),
+    const ambil = (path, tahun) => getData(path, tahun).catch(() => []);
+    const [sdm, kpi, er, sdmB, kpiB, erB] = await Promise.all([
+        ambil('/api/sdm', th),
+        ambil('/api/capaian-kpi', th),
+        ambil('/api/er-sosmed', th),
+        tb !== null ? ambil('/api/sdm', tb) : [],
+        tb !== null ? ambil('/api/capaian-kpi', tb) : [],
+        tb !== null ? ambil('/api/er-sosmed', tb) : [],
     ]);
     const urutBulan = (a, b) => a.bulan - b.bulan;
-    sdm.sort(urutBulan);
-    kpi.sort(urutBulan);
-    er.sort(urutBulan);
+    [sdm, kpi, er, sdmB, kpiB, erB].forEach(arr => arr.sort(urutBulan));
     const nfI = n => Number(n).toLocaleString('id-ID');
+    const rataRata = (arr, kolom) => arr.length ? arr.reduce((s, x) => s + Number(x[kolom]), 0) / arr.length : null;
 
     // ── Sumber Daya Manusia: 4 kartu untuk bulan terakhir pada rentang ──
     const elSdm = $('kpi-sdm');
@@ -815,9 +921,10 @@ async function loadSDM() {
         };
         const akhir = sdm[sdm.length - 1];
         const now = hitung(akhir);
+        const barisB = sdmB.find(d => d.bulan === akhir.bulan);     // dibandingkan dengan bulan yang sama
+        const nowB = barisB ? hitung(barisB) : null;
         const per = `${MONTHS[akhir.bulan - 1]} ${th}`;
-        const sub = () => `<div class="kpi-sub text-muted">${per}</div>`;
-        elSdm.innerHTML = `
+        const sub = k => `<div class="kpi-sub text-muted">${per}</div>` + subVs(nowB ? pctBeda(now[k], nowB[k]) : null, true);        elSdm.innerHTML = `
             <div class="kpi-card">
                 <div class="kpi-label">Total SDM</div>
                 <div class="kpi-value">${nfI(now.total)}</div>
@@ -849,26 +956,32 @@ async function loadSDM() {
         setEmpty('chart-kpi-rata', true, `Data KPI ${rentang} belum tersedia`);
     } else {
         setEmpty('chart-kpi-rata', false);
-        const rata = kpi.reduce((s, k) => s + Number(k.rata_rata_kpi), 0) / kpi.length;
+        const rata = rataRata(kpi, 'rata_rata_kpi');
         const akhir = kpi[kpi.length - 1];
         const h = hitungBand(akhir);
+        const rataB = rataRata(kpiB, 'rata_rata_kpi');
+        const barisB = kpiB.find(k => k.bulan === akhir.bulan);    // % amil > 90% dibandingkan di bulan yang sama
+        const pct90B = barisB ? hitungBand(barisB).pct90 : null;
         elKin.innerHTML = `
             <div class="kpi-card">
                 <div class="kpi-label">Rata-rata KPI Amil</div>
                 <div class="kpi-value">${fmtPct(rata)}</div>
                 <div class="kpi-sub text-muted">Rata-rata ${kpi.length} bulan · ${rentang}</div>
+                ${subVs(rataB !== null ? rata - rataB : null, true, ' poin')}
             </div>
             <div class="kpi-card accent-teal">
                 <div class="kpi-label">Amil dengan KPI &gt; 90%</div>
                 <div class="kpi-value">${fmtPct(h.pct90)}</div>
                 <div class="kpi-sub text-muted">${h.atas90} dari ${h.total} amil · ${MONTHS[akhir.bulan - 1]} ${th}</div>
+                ${subVs(pct90B !== null ? h.pct90 - pct90B : null, true, ' poin')}
             </div>
         `;
 
         // grouped bar: satu kelompok per bulan, satu batang per band capaian (gelap = capaian lebih tinggi)
+        // (grafik ini selalu menampilkan tahun utama; perbandingan ada di kartu di atasnya)
         const BAND_KPI = [
-            { kolom: 'band_0',     label: '0%',     warna: C.gray },
-            { kolom: 'band_1_69',  label: '1–69%',  warna: C.bluePale },
+            { kolom: 'band_0',     label: '0%',     warna: C.red },
+            { kolom: 'band_1_69',  label: '1–69%',  warna: C.yellow },
             { kolom: 'band_70_89', label: '70–89%', warna: C.blueLight },
             { kolom: 'band_90_99', label: '90–99%', warna: C.blue },
             { kolom: 'band_100',   label: '100%',   warna: C.navy },
@@ -911,7 +1024,9 @@ async function loadSDM() {
     } else {
         setEmpty('chart-er', false);
         const target = Number(er[er.length - 1].target_er);
-        const real = er.reduce((s, x) => s + Number(x.realisasi_er), 0) / er.length;
+        const real = rataRata(er, 'realisasi_er');
+        const realB = rataRata(erB, 'realisasi_er');
+        const bandingAda = tb !== null && erB.length > 0;
         const tercapai = real >= target;
         const capaian = target ? ` · ${fmtPct(real / target * 100)} dari target` : '';
         elSos.innerHTML = `
@@ -925,19 +1040,31 @@ async function loadSDM() {
                 <div class="kpi-value">${fmtPct(real)}</div>
                 <div class="kpi-sub" style="color:${tercapai ? '#0D9488' : '#E74C3C'}">${tercapai ? '▲ Mencapai target' : '▼ Belum mencapai target'}${capaian}</div>
                 <div class="kpi-sub text-muted">Rata-rata ${er.length} bulan · ${rentang}</div>
+                ${subVs(realB !== null ? real - realB : null, true, ' poin')}
             </div>
         `;
 
+        // hanya bulan yang ada datanya (di tahun utama atau tahun pembanding)
+        const bulanRange = [];
+        for (let b = state.dari; b <= state.sampai; b++) {
+            if (er.some(x => x.bulan === b) || (bandingAda && erB.some(x => x.bulan === b))) bulanRange.push(b);
+        }
+        const seri = (arr, kolom) => bulanRange.map(b => {
+            const r = arr.find(x => x.bulan === b);
+            return r ? Number(r[kolom]) : null;
+        });
+        const datasets = [
+            { label: bandingAda ? `Realisasi ER ${th}` : 'Realisasi ER', data: seri(er, 'realisasi_er'), borderColor: C.teal, backgroundColor: C.teal, pointBackgroundColor: C.teal, borderWidth: 3, cubicInterpolationMode: 'monotone', pointRadius: 5 },
+            { label: 'Target ER', data: seri(er, 'target_er'), borderColor: C.red, backgroundColor: C.red, pointBackgroundColor: C.red, borderWidth: 2, borderDash: [6, 4], pointRadius: bulanRange.length === 1 ? 5 : 0, noLabel: true },
+        ];
+        if (bandingAda) {
+            datasets.push({ label: `Realisasi ER ${tb}`, data: seri(erB, 'realisasi_er'), borderColor: '#5FBFB5', backgroundColor: '#5FBFB5', pointBackgroundColor: '#5FBFB5', borderWidth: 2, borderDash: [6, 4], cubicInterpolationMode: 'monotone', pointRadius: 3 });
+        }
+
         charts['chart-er'] = new Chart($('chart-er'), {
             type: 'line',
-            data: {
-                labels: er.map(x => MONTHS[x.bulan - 1]),
-                datasets: [
-                    { label: 'Realisasi ER', data: er.map(x => Number(x.realisasi_er)), borderColor: C.teal, backgroundColor: C.teal, pointBackgroundColor: C.teal, borderWidth: 3, cubicInterpolationMode: 'monotone', pointRadius: 5 },
-                    { label: 'Target ER', data: er.map(x => Number(x.target_er)), borderColor: C.red, backgroundColor: C.red, pointBackgroundColor: C.red, borderWidth: 2, borderDash: [6, 4], pointRadius: 0, noLabel: true },
-                ]
-            },
-            plugins: [lineValueLabels],
+            data: { labels: bulanRange.map(b => MONTHS[b - 1]), datasets },
+            plugins: bandingAda ? [] : [lineValueLabels],     // mode perbandingan: nilai lewat tooltip saja
             options: {
                 responsive: true,
                 maintainAspectRatio: false,

@@ -3,10 +3,18 @@ Flask backend for DOD Department Dashboard — LMI (MySQL Version)
 """
 from flask import Flask, render_template, jsonify, request, redirect, url_for
 import os
+from datetime import timedelta
 from database.db_config import get_connection
 
 app = Flask(__name__)
 from admin_routes import register_admin
+
+app.secret_key = os.environ.get('DASHBOARD_SECRET_KEY', 'dev-ganti-sebelum-dipasang-online')
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,      # cookie login tidak bisa dibaca JavaScript
+    SESSION_COOKIE_SAMESITE='Lax',     # situs lain tidak bisa mengirim perintah atas nama admin
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),   # otomatis logout setelah 8 jam
+)
 
 # ── HELPER ────────────────────────────────────────────────────────────
 
@@ -162,16 +170,20 @@ def api_rasio_perwakilan():
 @app.route('/api/dana-amil')
 def api_dana_amil():
     """Summary dana amil per perwakilan (format slide Canva dari mentor).
+    penyaluran_hak_amil = operasional perwakilan di tabel rasio_perwakilan (bulan yang sama)
     saldo_ops  = php_hak_amil - penyaluran_hak_amil
     pemenuhan  = php_hak_amil / penyaluran_hak_amil * 100   (rumus sesuai contoh query mentor)
     """
     tahun, dari, sampai = filter_periode()
     rows = query_all(
-        'SELECT perwakilan, CAST(SUM(php_hak_amil) AS SIGNED) AS php_hak_amil, '
-        'CAST(SUM(penyaluran_hak_amil) AS SIGNED) AS penyaluran_hak_amil '
-        'FROM dana_amil_perwakilan '
-        'WHERE tahun=%s AND bulan BETWEEN %s AND %s '
-        'GROUP BY perwakilan ORDER BY SUM(php_hak_amil) DESC',
+        'SELECT d.perwakilan, CAST(SUM(d.php_hak_amil) AS SIGNED) AS php_hak_amil, '
+        'CAST(COALESCE(SUM(r.operasional), 0) AS SIGNED) AS penyaluran_hak_amil '
+        'FROM dana_amil_perwakilan d '
+        'LEFT JOIN (SELECT tahun, bulan, perwakilan, MAX(operasional) AS operasional '
+        '           FROM rasio_perwakilan GROUP BY tahun, bulan, perwakilan) r '
+        'ON r.tahun = d.tahun AND r.bulan = d.bulan AND r.perwakilan = d.perwakilan '
+        'WHERE d.tahun=%s AND d.bulan BETWEEN %s AND %s '
+        'GROUP BY d.perwakilan ORDER BY SUM(d.php_hak_amil) DESC',
         (tahun, dari, sampai)
     )
     for r in rows:

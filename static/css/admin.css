@@ -347,3 +347,280 @@
         grid-template-columns: 1fr;
     }
 }
+/* ── Login ─────────────────────────────────────────────────── */
+.login-page {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: #eef1f6;
+}
+
+.login-card {
+    width: 100%;
+    max-width: 380px;
+    background: var(--lmi-card);
+    border-radius: 14px;
+    box-shadow: var(--lmi-shadow);
+    padding: 32px 28px 24px;
+}
+
+.login-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 24px;
+}
+
+.login-brand img {
+    height: 40px;
+}
+
+.login-brand h1 {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--lmi-navy);
+}
+
+.login-brand p {
+    font-size: 12px;
+    color: var(--lmi-text-muted);
+}
+
+.login-form .form-group {
+    margin-bottom: 14px;
+}
+
+.login-btn {
+    width: 100%;
+    justify-content: center;
+    margin-top: 6px;
+}
+
+.login-error {
+    background: #fdecea;
+    color: var(--lmi-red);
+    border: 1px solid #f5c2bd;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
+    margin-bottom: 16px;
+}
+
+.login-back {
+    display: block;
+    text-align: center;
+    margin-top: 16px;
+    font-size: 13px;
+    color: var(--lmi-text-muted);
+    text-decoration: none;
+}
+
+.login-back:hover {
+    color: var(--lmi-blue);
+}
+
+/* ── Info pengguna di header admin ─────────────────────────── */
+.header-user {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    color: var(--lmi-text-muted);
+}
+
+.header-user strong {
+    color: var(--lmi-navy);
+}
+
+.btn-logout {
+    padding: 6px 14px;
+    font-size: 13px;
+    text-decoration: none;
+}
+/* ── Sub-tab di dalam departemen ───────────────────────────── */
+.sub-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 20px;
+    border-bottom: 2px solid var(--lmi-border);
+}
+
+.sub-tab {
+    padding: 10px 18px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -2px;
+    background: transparent;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--lmi-text-muted);
+    cursor: pointer;
+}
+
+.sub-tab:hover {
+    color: var(--lmi-blue);
+}
+
+.sub-tab.active {
+    color: var(--lmi-blue);
+    border-bottom-color: var(--lmi-blue);
+}
+
+/* ── Tabel riwayat ─────────────────────────────────────────── */
+.riwayat-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.riwayat-table th {
+    text-align: left;
+    padding: 10px 12px;
+    background: #f8fafc;
+    color: var(--lmi-text-muted);
+    font-weight: 600;
+    border-bottom: 1px solid var(--lmi-border);
+    white-space: nowrap;
+}
+
+.riwayat-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--lmi-border);
+    vertical-align: top;
+}
+
+.riwayat-table td.num {
+    text-align: right;
+}
+
+.riwayat-table .kosong {
+    text-align: center;
+    color: var(--lmi-text-muted);
+    padding: 24px;
+}
+
+.riwayat-ket {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--lmi-text-muted);
+}
+
+.badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.badge-simpan {
+    background: #e6f6f4;
+    color: var(--lmi-teal);
+}
+
+.badge-hapus {
+    background: #fdecea;
+    color: var(--lmi-red);
+}
+/* ── Data Tersimpan ────────────────────────────────────────── */
+.kelola-filter {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 260px));
+    gap: 16px;
+    margin-bottom: 16px;
+}
+
+.riwayat-table th.num {
+    text-align: right;
+}
+
+.riwayat-table td.aksi {
+    white-space: nowrap;
+}
+
+.btn-link {
+    border: none;
+    background: none;
+    padding: 2px 6px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--lmi-blue);
+    cursor: pointer;
+}
+
+.btn-link:hover {
+    text-decoration: underline;
+}
+
+.btn-link.danger {
+    color: var(--lmi-red);
+}
+
+.kelola-detail {
+    margin-top: 24px;
+    padding-top: 16px;
+    border-top: 1px solid var(--lmi-border);
+}
+
+.kelola-detail h4 {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--lmi-navy);
+    margin-bottom: 12px;
+}
+
+.admin-card.sorot {
+    box-shadow: 0 0 0 3px var(--lmi-blue-light);
+    transition: box-shadow 0.3s;
+}
+/* ── Upload Excel DOD ──────────────────────────────────────── */
+.unduh-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.preview-ringkas {
+    margin-bottom: 16px;
+    background: #fff;
+}
+
+.periode-chip .badge {
+    margin: 2px 2px 2px 0;
+}
+
+.badge-baru {
+    background: #e6f6f4;
+    color: var(--lmi-teal);
+}
+
+.badge-timpa {
+    background: #fff4e0;
+    color: #b7791f;
+}
+
+.badge-abu {
+    background: #edf2f7;
+    color: var(--lmi-text-muted);
+}
+
+.preview-peringatan {
+    background: #fff8e6;
+    border: 1px solid #f6d58e;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 16px;
+    font-size: 13px;
+}
+
+.preview-peringatan ul {
+    margin: 6px 0 0 18px;
+}

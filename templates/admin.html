@@ -49,6 +49,10 @@
         </button>
         <h1>Admin — Upload Data</h1>
     </div>
+    <div class="header-user">
+        <span>Masuk sebagai <strong>{{ admin_nama }}</strong></span>
+        <a class="btn btn-secondary btn-logout" href="{{ url_for('admin_logout') }}">Keluar</a>
+    </div>
 </header>
 
 <!-- ═══ MAIN ═════════════════════════════════════════════════ -->
@@ -70,7 +74,13 @@
 <!--  TAB: DEPARTEMEN PROGRAM (DP)                            -->
 <!-- ══════════════════════════════════════════════════════════ -->
 <div id="tab-dp" class="admin-panel">
+    <div class="sub-tabs">
+        <button class="sub-tab active" data-nama="input" onclick="switchSubTab('dp', 'input', this)">Input Data</button>
+        <button class="sub-tab" data-nama="tersimpan" onclick="switchSubTab('dp', 'tersimpan', this)">Data Tersimpan</button>
+        <button class="sub-tab" data-nama="riwayat" onclick="switchSubTab('dp', 'riwayat', this)">Riwayat</button>
+    </div>
 
+    <div id="dp-sub-input" data-sub="dp">
     <!-- Upload Excel DP -->
     <div class="card admin-card">
         <div class="card-header">
@@ -206,47 +216,111 @@
             </form>
         </div>
     </div>
+
+    </div> <!-- /dp-sub-input -->
+
+    <div id="dp-sub-tersimpan" data-sub="dp" style="display:none">
+        <div class="card admin-card">
+            <div class="card-header">
+                <h3>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                    Data Tersimpan — Departemen Program
+                </h3>
+            </div>
+            <div class="card-body">
+                <div class="kelola-filter">
+                    <div class="form-group">
+                        <label>Jenis Data</label>
+                        <select id="kelola-jenis-dp" onchange="loadRingkasan('dp')"></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <select id="kelola-tahun-dp" onchange="loadRingkasan('dp')"></select>
+                    </div>
+                </div>
+                <div class="table-scroll">
+                    <table class="riwayat-table" id="tbl-ringkasan-dp">
+                        <thead>
+                            <tr><th>Bulan</th><th class="num">Jumlah Baris</th><th>Terakhir Diubah</th><th>Aksi</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div id="detail-dp" class="kelola-detail" style="display:none">
+                    <h4 id="detail-judul-dp"></h4>
+                    <div class="table-scroll">
+                        <table class="riwayat-table" id="tbl-detail-dp">
+                            <thead></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="dp-sub-riwayat" data-sub="dp" style="display:none">
+        <div class="card admin-card">
+            <div class="card-header">
+                <h3>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    Riwayat Aktivitas — Departemen Program
+                </h3>
+            </div>
+            <div class="card-body">
+                <div class="table-scroll">
+                    <table class="riwayat-table" id="tbl-riwayat-dp">
+                        <thead>
+                            <tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Data</th><th>Periode</th><th>Baris</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div class="btn-row">
+                    <button class="btn btn-secondary" id="more-riwayat-dp" style="display:none" onclick="loadRiwayat('dp', false)">Muat lebih banyak</button>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- ══════════════════════════════════════════════════════════ -->
 <!--  TAB: TATA KELOLA / DOD                                  -->
 <!-- ══════════════════════════════════════════════════════════ -->
 <div id="tab-dod" class="admin-panel" style="display:none">
+    <div class="sub-tabs">
+        <button class="sub-tab active" data-nama="input" onclick="switchSubTab('dod', 'input', this)">Input Data</button>
+        <button class="sub-tab" data-nama="tersimpan" onclick="switchSubTab('dod', 'tersimpan', this)">Data Tersimpan</button>
+        <button class="sub-tab" data-nama="riwayat" onclick="switchSubTab('dod', 'riwayat', this)">Riwayat</button>
+    </div>
 
+    <div id="dod-sub-input" data-sub="dod">
     <!-- Upload Excel DOD -->
+        <!-- Upload Excel DOD -->
     <div class="card admin-card">
         <div class="card-header">
             <h3>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 Upload File Excel — Data Tata Kelola
             </h3>
-            <p class="card-subtitle">Format: sesuai template <code>DASHBOARD_TATA_KELOLA.xlsx</code></p>
+            <p class="card-subtitle">Format kolom sesuai database. Boleh 1 sheet per data, atau beberapa data dalam 1 sheet.</p>
         </div>
         <div class="card-body">
             <div class="upload-subsection">
-                <h4>Pilih bagian data yang di-upload:</h4>
-                <div class="checkbox-grid">
-                    <label class="check-label"><input type="checkbox" id="chk-keuangan" checked> Penghimpunan & Operasional Bulanan</label>
-                    <label class="check-label"><input type="checkbox" id="chk-rkat" checked> RKAT Pengeluaran</label>
-                    <label class="check-label"><input type="checkbox" id="chk-struktur" checked> Struktur Biaya Operasional</label>
-                    <label class="check-label"><input type="checkbox" id="chk-rasio-perw" checked> Rasio Operasional Perwakilan</label>
-                    <label class="check-label"><input type="checkbox" id="chk-dana-amil" checked> Summary Dana Amil</label>
-                    <label class="check-label"><input type="checkbox" id="chk-acr" checked> ACR (Zakat & Umum)</label>
-                    <label class="check-label"><input type="checkbox" id="chk-sdm" checked> SDM</label>
-                    <label class="check-label"><input type="checkbox" id="chk-kpi" checked> Capaian KPI</label>
-                </div>
+                <h4>Pilih bagian data yang disimpan:</h4>
+                <div class="checkbox-grid" id="dod-cek-jenis"></div>
             </div>
             <div class="upload-zone" id="drop-dod" onclick="document.getElementById('file-dod').click()">
                 <input type="file" id="file-dod" accept=".xlsx,.xls" hidden onchange="previewDOD(this)">
                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--lmi-blue-light)" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                 <span>Klik atau seret file Excel ke sini</span>
-                <small>Format sesuai sheet "DASH MENTAH REV01 BULANAN"</small>
+                <small>Judul kolom: tahun | bulan | kolom-kolom data (lihat template)</small>
             </div>
             <div id="preview-dod" class="preview-area" style="display:none">
                 <h4>Preview Data:</h4>
                 <div id="dod-preview-sections"></div>
                 <div class="btn-row">
-                    <button class="btn btn-primary" onclick="submitDOD('excel')">
+                    <button class="btn btn-primary" id="btn-simpan-dod" onclick="submitDOD()">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
                         Simpan ke Database
                     </button>
@@ -255,7 +329,7 @@
             </div>
         </div>
     </div>
-
+   
     <!-- Manual: Keuangan Bulanan -->
     <div class="card admin-card">
         <div class="card-header">
@@ -293,8 +367,8 @@
                         <input type="number" name="operasional" min="0" required placeholder="0">
                     </div>
                     <div class="form-group">
-                        <label>Target Rasio Operasional</label>
-                        <input type="number" name="target_rasio" step="0.01" min="0" max="1" placeholder="0.16">
+                        <label>Target Rasio Operasional (%)</label>
+                        <input type="number" name="target_rasio" step="0.01" min="0" max="100" placeholder="16">
                     </div>
                 </div>
                 <div class="btn-row">
@@ -406,7 +480,7 @@
                     </div>
                     <div class="form-group">
                         <label>Rata-rata KPI</label>
-                        <input type="number" name="rata_rata_kpi" step="0.01" min="0" max="1" placeholder="0.58">
+                        <input type="number" name="rata_rata_kpi" step="0.01" min="0" max="100" placeholder="58">
                     </div>
                 </div>
                 <div class="btn-row">
@@ -416,6 +490,463 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+
+        <!-- Manual: RKAT Bulanan -->
+    <div class="card admin-card">
+        <div class="card-header">
+            <h3>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Input Manual — RKAT Bulanan
+            </h3>
+            <p class="card-subtitle">Rencana vs realisasi pengeluaran per pos anggaran</p>
+        </div>
+        <div class="card-body">
+            <form id="form-rkat" onsubmit="submitRKAT(event)">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <input type="number" name="tahun" value="2026" min="2020" max="2030" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Bulan</label>
+                        <select name="bulan" required>
+                            <option value="">Pilih bulan</option>
+                            <option value="1">Januari</option><option value="2">Februari</option>
+                            <option value="3">Maret</option><option value="4">April</option>
+                            <option value="5">Mei</option><option value="6">Juni</option>
+                            <option value="7">Juli</option><option value="8">Agustus</option>
+                            <option value="9">September</option><option value="10">Oktober</option>
+                            <option value="11">November</option><option value="12">Desember</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Pos Anggaran</label>
+                        <select name="pos_anggaran" required>
+                            <option value="">Pilih pos anggaran</option>
+                            <option>Operasional</option>
+                            <option>Eduzis</option>
+                            <option>Penyaluran</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Rencana Bulanan (Rp)</label>
+                        <input type="number" name="rencana_bulanan" min="0" required placeholder="0">
+                    </div>
+                    <div class="form-group">
+                        <label>Realisasi (Rp)</label>
+                        <input type="number" name="realisasi" min="0" required placeholder="0">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Tambah / Update Data
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Manual: ACR Bulanan -->
+    <div class="card admin-card">
+        <div class="card-header">
+            <h3>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Input Manual — ACR Bulanan
+            </h3>
+            <p class="card-subtitle">Rasio penghimpunan vs penyaluran (Zakat / Umum)</p>
+        </div>
+        <div class="card-body">
+            <form id="form-acr" onsubmit="submitACR(event)">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <input type="number" name="tahun" value="2026" min="2020" max="2030" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Bulan</label>
+                        <select name="bulan" required>
+                            <option value="">Pilih bulan</option>
+                            <option value="1">Januari</option><option value="2">Februari</option>
+                            <option value="3">Maret</option><option value="4">April</option>
+                            <option value="5">Mei</option><option value="6">Juni</option>
+                            <option value="7">Juli</option><option value="8">Agustus</option>
+                            <option value="9">September</option><option value="10">Oktober</option>
+                            <option value="11">November</option><option value="12">Desember</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Jenis</label>
+                        <select name="jenis" required>
+                            <option value="">Pilih jenis</option>
+                            <option value="zakat">Zakat</option>
+                            <option value="umum">Umum (ZIS / semua dana)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Penghimpunan (Rp)</label>
+                        <input type="number" name="penghimpunan" min="0" required placeholder="0">
+                    </div>
+                    <div class="form-group">
+                        <label>Penyaluran (Rp)</label>
+                        <input type="number" name="penyaluran" min="0" required placeholder="0">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Tambah / Update Data
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Manual: Struktur Biaya -->
+    <div class="card admin-card">
+        <div class="card-header">
+            <h3>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Input Manual — Struktur Biaya Operasional
+            </h3>
+            <p class="card-subtitle">Nominal per kategori beban per bulan</p>
+        </div>
+        <div class="card-body">
+            <form id="form-struktur" onsubmit="submitStrukturBiaya(event)">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <input type="number" name="tahun" value="2026" min="2020" max="2030" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Bulan</label>
+                        <select name="bulan" required>
+                            <option value="">Pilih bulan</option>
+                            <option value="1">Januari</option><option value="2">Februari</option>
+                            <option value="3">Maret</option><option value="4">April</option>
+                            <option value="5">Mei</option><option value="6">Juni</option>
+                            <option value="7">Juli</option><option value="8">Agustus</option>
+                            <option value="9">September</option><option value="10">Oktober</option>
+                            <option value="11">November</option><option value="12">Desember</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Kategori Beban</label>
+                        <select name="kategori" required>
+                            <option value="">Pilih kategori</option>
+                            <option>Beban Pegawai</option>
+                            <option>Beban Pengembangan</option>
+                            <option>Beban Perjalanan Dinas</option>
+                            <option>Beban Operasional Kantor</option>
+                            <option>Beban Habis Pakai</option>
+                            <option>Beban Cetak</option>
+                            <option>Beban Administrasi</option>
+                            <option>Beban Pajak</option>
+                            <option>Beban BBM dan Tol</option>
+                            <option>Beban Pengiriman</option>
+                            <option>Beban Pengadaan Aset</option>
+                            <option>Beban Perbaikan</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Nominal (Rp)</label>
+                        <input type="number" name="nominal" min="0" required placeholder="0">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Tambah / Update Data
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Manual: Rasio Operasional Perwakilan -->
+    <div class="card admin-card">
+        <div class="card-header">
+            <h3>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Input Manual — Rasio Operasional Perwakilan
+            </h3>
+            <p class="card-subtitle">Penghimpunan & operasional per perwakilan</p>
+        </div>
+        <div class="card-body">
+            <form id="form-rasio" onsubmit="submitRasioPerwakilan(event)">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <input type="number" name="tahun" value="2026" min="2020" max="2030" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Bulan</label>
+                        <select name="bulan" required>
+                            <option value="">Pilih bulan</option>
+                            <option value="1">Januari</option><option value="2">Februari</option>
+                            <option value="3">Maret</option><option value="4">April</option>
+                            <option value="5">Mei</option><option value="6">Juni</option>
+                            <option value="7">Juli</option><option value="8">Agustus</option>
+                            <option value="9">September</option><option value="10">Oktober</option>
+                            <option value="11">November</option><option value="12">Desember</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Perwakilan</label>
+                        <select name="perwakilan" required>
+                            <option value="">Pilih perwakilan</option>
+                            <option>Kantor Pusat</option>
+                            <option>Jawa Timur</option>
+                            <option>Yogyakarta</option>
+                            <option>Jakarta</option>
+                            <option>Kepulauan Riau</option>
+                            <option>Gorontalo</option>
+                            <option>Bali</option>
+                            <option>Sulawesi Selatan</option>
+                            <option>Kalimantan Selatan</option>
+                            <option>Kalimantan Barat</option>
+                            <option>Sumatera Selatan</option>
+                            <option>Sumatera Utara</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Basis Dana</label>
+                        <select name="jenis" required>
+                            <option value="">Pilih basis dana</option>
+                            <option value="semua_dana">Seluruh Dana</option>
+                            <option value="tidak_terikat">Infak Tidak Terikat</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Penghimpunan (Rp)</label>
+                        <input type="number" name="penghimpunan" min="0" required placeholder="0">
+                    </div>
+                    <div class="form-group">
+                        <label>Operasional (Rp)</label>
+                        <input type="number" name="operasional" min="0" required placeholder="0">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Tambah / Update Data
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Manual: Dana Amil Perwakilan -->
+    <div class="card admin-card">
+        <div class="card-header">
+            <h3>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Input Manual — Dana Amil Perwakilan
+            </h3>
+            <p class="card-subtitle">PHP hak amil & penyaluran hak amil per perwakilan</p>
+        </div>
+        <div class="card-body">
+            <form id="form-dana-amil" onsubmit="submitDanaAmil(event)">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <input type="number" name="tahun" value="2026" min="2020" max="2030" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Bulan</label>
+                        <select name="bulan" required>
+                            <option value="">Pilih bulan</option>
+                            <option value="1">Januari</option><option value="2">Februari</option>
+                            <option value="3">Maret</option><option value="4">April</option>
+                            <option value="5">Mei</option><option value="6">Juni</option>
+                            <option value="7">Juli</option><option value="8">Agustus</option>
+                            <option value="9">September</option><option value="10">Oktober</option>
+                            <option value="11">November</option><option value="12">Desember</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Perwakilan</label>
+                        <select name="perwakilan" required>
+                            <option value="">Pilih perwakilan</option>
+                            <option>Kantor Pusat</option>
+                            <option>Jawa Timur</option>
+                            <option>Yogyakarta</option>
+                            <option>Jakarta</option>
+                            <option>Kepulauan Riau</option>
+                            <option>Gorontalo</option>
+                            <option>Bali</option>
+                            <option>Sulawesi Selatan</option>
+                            <option>Kalimantan Selatan</option>
+                            <option>Kalimantan Barat</option>
+                            <option>Sumatera Selatan</option>
+                            <option>Sumatera Utara</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>PHP Hak Amil (Rp)</label>
+                        <input type="number" name="php_hak_amil" min="0" required placeholder="0">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Tambah / Update Data
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Manual: ER Sosmed -->
+    <div class="card admin-card">
+        <div class="card-header">
+            <h3>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                Input Manual — Engagement Rate Sosmed
+            </h3>
+            <p class="card-subtitle">Target vs realisasi ER media sosial per bulan</p>
+        </div>
+        <div class="card-body">
+            <form id="form-er-sosmed" onsubmit="submitERSosmed(event)">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <input type="number" name="tahun" value="2026" min="2020" max="2030" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Bulan</label>
+                        <select name="bulan" required>
+                            <option value="">Pilih bulan</option>
+                            <option value="1">Januari</option><option value="2">Februari</option>
+                            <option value="3">Maret</option><option value="4">April</option>
+                            <option value="5">Mei</option><option value="6">Juni</option>
+                            <option value="7">Juli</option><option value="8">Agustus</option>
+                            <option value="9">September</option><option value="10">Oktober</option>
+                            <option value="11">November</option><option value="12">Desember</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Target ER (%)</label>
+                        <input type="number" name="target_er" step="0.01" min="0" required placeholder="0.50">
+                    </div>
+                    <div class="form-group">
+                        <label>Realisasi ER (%)</label>
+                        <input type="number" name="realisasi_er" step="0.01" min="0" required placeholder="0.00">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Tambah / Update Data
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Manual: SOP Library -->
+    <div class="card admin-card">
+        <div class="card-header">
+            <h3>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                Input Manual — SOP Library
+            </h3>
+            <p class="card-subtitle">Jumlah SOP per departemen (per tahun)</p>
+        </div>
+        <div class="card-body">
+            <form id="form-sop" onsubmit="submitSOP(event)">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <input type="number" name="tahun" value="2026" min="2020" max="2030" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Departemen</label>
+                        <select name="departemen" required>
+                            <option value="">Pilih departemen</option>
+                            <option>Marketing & Partnership</option>
+                            <option>Program</option>
+                            <option>Operations and Development</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Jumlah SOP</label>
+                        <input type="number" name="jumlah" min="0" required placeholder="0">
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Tambah / Update Data
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    </div> <!-- /dod-sub-input -->
+    <div id="dod-sub-tersimpan" data-sub="dod" style="display:none">
+        <div class="card admin-card">
+            <div class="card-header">
+                <h3>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                    Data Tersimpan — Tata Kelola
+                </h3>
+            </div>
+            <div class="card-body">
+                <div class="kelola-filter">
+                    <div class="form-group">
+                        <label>Jenis Data</label>
+                        <select id="kelola-jenis-dod" onchange="loadRingkasan('dod')"></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Tahun</label>
+                        <select id="kelola-tahun-dod" onchange="loadRingkasan('dod')"></select>
+                    </div>
+                </div>
+                <div class="table-scroll">
+                    <table class="riwayat-table" id="tbl-ringkasan-dod">
+                        <thead>
+                            <tr><th>Bulan</th><th class="num">Jumlah Baris</th><th>Terakhir Diubah</th><th>Aksi</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div id="detail-dod" class="kelola-detail" style="display:none">
+                    <h4 id="detail-judul-dod"></h4>
+                    <div class="table-scroll">
+                        <table class="riwayat-table" id="tbl-detail-dod">
+                            <thead></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div id="dod-sub-riwayat" data-sub="dod" style="display:none">
+        <div class="card admin-card">
+            <div class="card-header">
+                <h3>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    Riwayat Aktivitas — Tata Kelola
+                </h3>
+            </div>
+            <div class="card-body">
+                <div class="table-scroll">
+                    <table class="riwayat-table" id="tbl-riwayat-dod">
+                        <thead>
+                            <tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Data</th><th>Periode</th><th>Baris</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div class="btn-row">
+                    <button class="btn btn-secondary" id="more-riwayat-dod" style="display:none" onclick="loadRiwayat('dod', false)">Muat lebih banyak</button>
+                </div>
+            </div>
         </div>
     </div>
 </div>
